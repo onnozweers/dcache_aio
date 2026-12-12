@@ -1,0 +1,26 @@
+#!/usr/bin/bash
+
+# Written by Christian Voß, DESY
+# Changelog:
+# 2020-11-23 - Onno - Use column -t to format output (had to disable colors)
+# 2021-02-15 - Onno - Do a `systemctl daemon-reload` to refresh list of services
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+BLUE='\033[0;34m'
+NC='\033[0m'       # No Color
+
+systemctl daemon-reload
+for SERVICE in $(systemctl show --property=ConsistsOf dcache.target | cut -d '=' -f 2 | sort)
+do
+  status=$(systemctl is-active $SERVICE)
+  statuscode=$?
+  if [ "$statuscode" -eq "0" ]; then
+#    printf "${BLUE}$SERVICE${NC} ${GREEN}$status${NC}\n"
+    printf "$SERVICE $status\n"
+  fi
+  if [ "$statuscode" -ne "0" ]; then
+#    printf "${BLUE}$SERVICE${NC} ${RED}$status${NC}\n"
+    printf "$SERVICE $status\n"
+  fi
+done | column -t
