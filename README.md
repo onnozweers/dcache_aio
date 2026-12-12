@@ -27,6 +27,8 @@ You'll need to specify two values or you will be prompted to give them.
 
 Optionally, you can specify a location for the fake tape backend (`--hsmbase`): files which are set to be transfered to tape by the hsm script will be stored here. If the directory doesn't exist yet, the script offers to create it. Without it, no tape backend is set up. In interactive mode, the script asks whether you want one.
 
+The script must be run as root.
+
 Example:
 
     ./dcache_aio.sh --datadir=/srv/dcache --passwd=secret --hsmbase=/srv/fake-tape
