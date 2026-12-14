@@ -324,7 +324,8 @@ dnf install httpd-tools -y
 
 
 # Install other utilities
-dnf install netcat -y
+# nmap-ncat provides the nc command
+dnf install nmap-ncat -y
 
 
 # Install postgresql
