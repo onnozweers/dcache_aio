@@ -672,6 +672,8 @@ dcache.broker.scheme = core
  webdav.loginbroker.tags = cdmi,\${dcache.loginbroker.tags}
 # Ada does look up this door, to upload and download files. Without this setting, it can't
 # find the door if the server has no DNS name (e.g. a VM).
+# Warning: don't combine this with the tag 'dcache-view' above. dCacheView would then always
+# use localhost, and fail in browsers on other machines.
  webdav.loginbroker.address = localhost
 
 [dCacheDomain/frontend]
