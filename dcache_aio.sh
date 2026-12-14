@@ -455,6 +455,8 @@ dcache.broker.scheme = core
  webdav.authn.basic = true
 # Relay downloads through the door. Otherwise browsers are redirected to a pool,
 # on an address and port where they don't trust the self-signed certificate.
+# Don't do this in production: there you want the door to redirect clients to the
+# pools (the default), because that performs and scales much better.
  webdav.redirect.on-read = false
 # Leave out the default tag 'dcache-view', so that dCacheView doesn't look up this door.
 # It then uses port 2880 on the host name in the browser's address bar. That works

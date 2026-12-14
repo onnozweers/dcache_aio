@@ -54,6 +54,12 @@ ports with ssh and use the localhost addresses. Keep the port numbers the same:
 
     ssh -L 3880:localhost:3880 -L 2880:localhost:2880 <user>@<server>
 
+To make downloads work in a browser with a self-signed certificate, the script sets
+`webdav.redirect.on-read = false`: the WebDAV door relays the data, instead of redirecting
+the client to a pool. In a production environment, you do want these redirects (the dCache
+default), because they perform and scale much better. The pools then need host certificates
+that the clients trust.
+
 ## Warning
 
 ❢ DON'T RUN THIS ON A PRODUCTION SERVER!<br>
