@@ -46,6 +46,7 @@ It is meant for test systems only. Never for production.
   they give all backups of one run the same suffix (`_old_<date>_<time>`).
 - Before that, list everything that will be set aside and ask for confirmation.
 - An existing `/etc/grid-security/hostcert.pem` and `hostkey.pem` are reused.
+- The SSH host key of the admin interface is reused from the previous installation.
 - Interactive mode: missing `--datadir` or `--passwd` are prompted for, the
   password is not echoed, and the user is asked whether they want a fake tape
   backend.

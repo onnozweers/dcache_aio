@@ -52,5 +52,8 @@ Backups with the same suffix belong together: an old database can only be used w
 pools. They keep using disk space until you remove them. If you use a different data directory
 or fake tape directory than before, the old directory stays where it is.
 
+The new installation reuses the SSH host key of the admin interface, so ssh clients still
+recognize the server.
+
 ❢ DON'T RUN THIS ON A PRODUCTION SERVER!<br>
 ❢ Use on a test system only, at your own risk!

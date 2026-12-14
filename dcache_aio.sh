@@ -515,6 +515,14 @@ if [ ! -d /etc/dcache ]; then
     dnf reinstall "./${dcache_basename}" -y
 fi
 
+# Reuse the SSH host key of the admin interface, so that ssh clients still recognize this server.
+old_admin_dir="/etc/dcache${backup_suffix}/admin"
+if [ -f "$old_admin_dir/ssh_host_rsa_key" ]; then
+    log "Reusing the existing SSH host key of the admin interface."
+    mkdir -p /etc/dcache/admin
+    cp --preserve=mode,ownership "$old_admin_dir"/ssh_host_rsa_key* /etc/dcache/admin/
+fi
+
 # Postgres configuration
 #su - postgres -c "createuser --no-superuser --no-createrole --createdb --no-password dcache"
 #su - postgres -c "createdb chimera"
