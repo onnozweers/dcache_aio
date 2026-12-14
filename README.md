@@ -18,6 +18,7 @@ Features:
 - Generates a self-signed host certificate, unless `/etc/grid-security/hostcert.pem` and `hostkey.pem` already exist; an existing pair is reused.
 - Sets up a webdav door with https
 - Sets up a frontend/api door with https
+- Installs [Ada](https://github.com/sara-nl/dcache-pyclient), a command line client for the dCache API
 - Supports interactive mode for input if parameters aren't provided.
 
 You'll need to specify two values or you will be prompted to give them.
@@ -44,7 +45,8 @@ confirmation. It then sets everything aside and makes a clean, empty installatio
 is deleted: all parts are renamed with the same suffix, for example `_old_20261214_153000`.
 This applies to:
 
-- the configuration: `/etc/dcache` and `/etc/grid-security/storage-authzdb`
+- the configuration: `/etc/dcache`, `/etc/grid-security/storage-authzdb` and, if it was
+  changed, `/root/.ada/ada.conf`
 - the pool directories in the data directory
 - the files in the fake tape directory, if you use `--hsmbase`
 - the Zookeeper data in `/var/lib/dcache/zookeeper`
@@ -56,6 +58,16 @@ or fake tape directory than before, the old directory stays where it is.
 
 The new installation reuses the SSH host key of the admin interface, so ssh clients still
 recognize the server.
+
+## Ada
+
+The script installs [Ada](https://github.com/sara-nl/dcache-pyclient) in `/opt/dcache-pyclient`,
+with a link in `/usr/bin`. It is configured for root: the API address is in
+`/root/.ada/ada.conf` and the account of the test user is in `/root/.netrc`. Other entries in
+`/root/.netrc` are kept. With a self-signed certificate, Ada needs the option `--no-verify`:
+
+    ada-cli --no-verify whoami
+    ada-cli --no-verify list /home/tester
 
 ## dCacheView
 
