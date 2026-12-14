@@ -34,6 +34,9 @@ Example:
 Tested on AlmaLinux 9.6 and 10<br>
 minimal 2 cpu and 2GB memory
 
+The script installs PostgreSQL 18 from postgresql.org. If another PostgreSQL service is
+running or enabled, the script exits, because both would use the same port.
+
 An existing `/etc/dcache` directory is moved as a whole to `/etc/dcache.old`, so config
 files that belong together stay together. Older backups are kept as `/etc/dcache.old.~1~`,
 `/etc/dcache.old.~2~`, etc. An existing `/etc/grid-security/storage-authzdb` is backed up

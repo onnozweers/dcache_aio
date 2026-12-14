@@ -11,6 +11,9 @@
 # so config files that belong together stay together. Older backups are
 # kept as /etc/dcache.old.~N~. An existing /etc/grid-security/storage-authzdb
 # is backed up the same way.
+#
+# The script installs its own PostgreSQL version. It exits if another
+# PostgreSQL service is running or enabled.
 
 # You'll need to specify two values or you will be prompted to give them.
 
@@ -42,6 +45,8 @@ function show_help {
     echo "If not provided, you will be prompted to enter them,"
     echo "and asked whether you want a fake tape backend."
     echo
+    echo "The script exits if another PostgreSQL version is running or enabled."
+    echo
     echo "Information about dCache itself can be found at: https://www.dcache.org"
 }
 
@@ -60,6 +65,17 @@ function backup_file {
         mv --verbose --no-target-directory --backup=numbered "$1" "$1.old"
     fi
 }
+
+# List PostgreSQL services that are running or enabled, other than the version we need.
+function other_postgres_services {
+    {
+        systemctl list-units --type=service --state=active,activating --plain --no-legend 'postgresql*'
+        systemctl list-unit-files --type=service --state=enabled --no-legend 'postgresql*'
+    } | awk '{print $1}' | grep -v -x -F "postgresql-${pg_version}.service" | sort -u | paste -s -d " "
+}
+
+# PostgreSQL version to install
+pg_version=18
 
 # Initializing default values for variables
 DATADIR=""
@@ -104,6 +120,15 @@ case "$el_version" in
         exit 1
         ;;
 esac
+
+# Another PostgreSQL would occupy the port we need, now or after a reboot.
+# Don't stop it ourselves: it may contain data that is still in use.
+other_postgres=$(other_postgres_services)
+if [ -n "$other_postgres" ]; then
+    log "This script needs PostgreSQL ${pg_version}, but found other PostgreSQL services: ${other_postgres}"
+    log "If you don't need them, disable them with 'systemctl disable --now <service>' and try again. Exit"
+    exit 1
+fi
 
 # If no arguments were provided or if DATADIR or PASSWD are still empty, display help and prompt
 if [ -z "$DATADIR" ] || [ -z "$PASSWD" ]; then
@@ -328,16 +353,26 @@ dnf install netcat -y
 
 
 # Install postgresql
-pg_version=18
-if ! rpm -qa | grep --silent postgres ; then
+# Check for the setup program of the version we need, not for a package name:
+# other versions can be installed, and AlmaLinux 10 has its own postgresql18-server
+# package, that installs in a different location.
+pg_setup="/usr/pgsql-${pg_version}/bin/postgresql-${pg_version}-setup"
+if [ -x "$pg_setup" ]; then
+    log "PostgreSQL ${pg_version} is already installed."
+else
     sudo dnf install -y "https://download.postgresql.org/pub/repos/yum/reporpms/EL-${el_version}-x86_64/pgdg-redhat-repo-latest.noarch.rpm"
     # EL10 no longer has dnf modules
     if [ "$el_version" = "9" ]; then
         sudo dnf -qy module disable postgresql
     fi
     sudo dnf install -y "postgresql${pg_version}-server"
+    if [ ! -x "$pg_setup" ]; then
+        log "Installing PostgreSQL ${pg_version} from postgresql.org failed."
+        log "Other PostgreSQL packages may be in the way; see 'rpm -qa | grep postgresql'. Exit"
+        exit 1
+    fi
 fi
-sudo "/usr/pgsql-${pg_version}/bin/postgresql-${pg_version}-setup" initdb
+sudo "$pg_setup" initdb
 sudo systemctl enable "postgresql-${pg_version}"
 sudo systemctl start  "postgresql-${pg_version}"
 
