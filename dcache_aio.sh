@@ -14,7 +14,7 @@
 #
 # The script also installs Ada, a command line client for the dCache API,
 # and configures it with the account of the test user, for root and for the user
-# who started the script with sudo.
+# who started the script with sudo. It also installs Rclone, with a remote called 'dcache:'.
 #
 # The script installs its own PostgreSQL version. It exits if another
 # PostgreSQL service is running or enabled.
@@ -51,7 +51,8 @@ function show_help {
     echo "If not provided, you will be prompted to enter them,"
     echo "and asked whether you want a fake tape backend."
     echo
-    echo "It also installs Ada, a command line client for the dCache API."
+    echo "It also installs Ada, a command line client for the dCache API,"
+    echo "and Rclone, with a remote called 'dcache:'."
     echo "An existing dCache installation is set aside as a backup, after confirmation."
     echo "The script exits if another PostgreSQL version is running or enabled."
     echo
@@ -185,9 +186,27 @@ function update_netrc {
     } > "$netrc_file"
 }
 
+# Add a remote 'dcache:' to the Rclone configuration, or update it, and keep all other remotes.
+function update_rclone_config {
+    local url="https://localhost:2880"
+    if grep -q '^\[dcache\]' "$rclone_conf" 2>/dev/null &&
+       ! rclone --config "$rclone_conf" --ask-password=false config show dcache | grep -q -x -F "url = $url"; then
+        log "$rclone_conf already has another remote called 'dcache'. Not changing it."
+        return 1
+    fi
+    # The certificate is self-signed, or not valid for localhost, so don't check it for this remote.
+    rclone --config "$rclone_conf" --ask-password=false config create dcache webdav \
+        "url=$url" vendor=other user=tester "pass=$PASSWD" \
+        override.no_check_certificate=true \
+        --obscure --non-interactive > /dev/null
+}
+
 # Ada, the command line client for the dCache API
 ada_dir="/opt/dcache-pyclient"
 ada_conf="/etc/ada.conf"
+
+# Rclone, a command line client for WebDAV and many other protocols
+rclone_conf="/root/.config/rclone/rclone.conf"
 
 # PostgreSQL version to install
 pg_version=18
@@ -909,6 +928,24 @@ else
     log "Installing Ada failed. Continuing without it."
 fi
 
+# Install Rclone from EPEL. Like Ada, it's not essential, so we continue if this fails.
+log "Installing Rclone"
+rclone_installed=false
+if ! command -v rclone > /dev/null; then
+    dnf install -y epel-release
+    dnf install -y rclone
+fi
+if command -v rclone > /dev/null; then
+    log "  $rclone_conf"
+    if update_rclone_config; then
+        rclone_installed=true
+    else
+        log "Rclone is not configured for this dCache. Continuing without it."
+    fi
+else
+    log "Installing Rclone failed. Continuing without it."
+fi
+
 #echo "Next step: write some PoolManager configuration."
 #echo "Here is the default configuration:"
 #echo '---------------------------------------------------'
@@ -941,6 +978,12 @@ if [ "$ada_installed" = true ]; then
     echo "$ada_command --no-verify whoami"
     echo "$ada_command --no-verify list /home/tester"
     echo "$ada_command --no-verify upload README.md /home/tester/README-ada.md"
+fi
+if [ "$rclone_installed" = true ]; then
+    echo
+    echo "Rclone is configured for root, with a remote called 'dcache:'. Some examples:"
+    echo "rclone copy README.md dcache:/home/tester/rclone-test"
+    echo "rclone ls dcache:/home/tester"
 fi
 echo
 echo "dCacheView, the web interface, is available at: https://localhost:3880/"
