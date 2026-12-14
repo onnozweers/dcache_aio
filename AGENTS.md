@@ -41,9 +41,12 @@ It is meant for test systems only. Never for production.
 
 ## Behaviour to preserve
 
-- Existing config is moved aside with `backup_file` (to `<path>.old`, older
-  backups as `<path>.old.~N~`); never delete user config.
+- An existing installation (config, pools, databases, Zookeeper data, fake tape
+  files) is set aside, never deleted. Use `backup_file` and `backup_databases`:
+  they give all backups of one run the same suffix (`_old_<date>_<time>`).
+- Before that, list everything that will be set aside and ask for confirmation.
 - An existing `/etc/grid-security/hostcert.pem` and `hostkey.pem` are reused.
+- The SSH host key of the admin interface is reused from the previous installation.
 - Interactive mode: missing `--datadir` or `--passwd` are prompted for, the
   password is not echoed, and the user is asked whether they want a fake tape
   backend.
@@ -52,9 +55,10 @@ It is meant for test systems only. Never for production.
 
 ## Goal: idempotency
 
-The script must become fully idempotent: running it again on an already
-configured system should succeed and leave it in the same state. It is not
-there yet.
+Running the script again on an already configured system must succeed, and
+result in a clean, working installation. The previous installation is kept as a
+backup. Steps that don't involve dCache data or config (packages, firewall,
+locale, PostgreSQL itself) must be idempotent.
 
 - New code must be idempotent (check before creating users, databases,
   firewall rules, config lines, etc.; see `user_exists` and `db_exists`).
