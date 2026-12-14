@@ -372,13 +372,18 @@ else
         exit 1
     fi
 fi
-sudo "$pg_setup" initdb
+pg_data="/var/lib/pgsql/${pg_version}/data"
+if [ -f "$pg_data/PG_VERSION" ]; then
+    log "PostgreSQL data directory $pg_data is already initialized."
+else
+    sudo "$pg_setup" initdb
+fi
 sudo systemctl enable "postgresql-${pg_version}"
 sudo systemctl start  "postgresql-${pg_version}"
 
 # Modify pg_hba.conf
 # Only the 'all all' lines; leave the replication lines alone
-sed -i -E '/all\s+all/s/scram-sha-256/trust/' "/var/lib/pgsql/${pg_version}/data/pg_hba.conf"
+sed -i -E '/all\s+all/s/scram-sha-256/trust/' "$pg_data/pg_hba.conf"
 
 sudo systemctl restart "postgresql-${pg_version}"
 
