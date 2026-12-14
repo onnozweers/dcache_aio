@@ -23,6 +23,7 @@
 # Tested on AlmaLinux 9.6 and 10
 # minimal 2 cpu and 2GB memory
 
+# Must be run as root.
 # Use on a test system only, at your own risk!
 # DON'T RUN THIS ON A PRODUCTION SERVER!
 
@@ -31,6 +32,7 @@
 function show_help {
     echo "This script will install a basic dCache instance on a test server."
     echo "Do not run this on a production system!"
+    echo "It must be run as root."
     echo
     echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>]"
     echo "  --datadir=DIR   Specify the data directory."
@@ -91,6 +93,12 @@ do
         ;;
     esac
 done
+
+# Most steps need root, so fail early without it
+if [ "$EUID" -ne 0 ]; then
+    log "This script must be run as root. Exit"
+    exit 1
+fi
 
 # Check that we're running on EL9 or EL10 (e.g. AlmaLinux)
 # shellcheck source=/dev/null
