@@ -5,7 +5,7 @@ It can be used to test functionality and try out specific versions of dCache.
 
 Setting up a dCache instance using the [dcache book](https://www.dcache.org/manuals/Book-10.2/) 
 can be time consuming. This script will make it easy to get started and can be used as guide to see which steps are needed to get to a running instance and how to configure a [hsm](https://www.dcache.org/manuals/Book-10.2/cookbook-writing-hsm-plugins.shtml) tape-backend.<br>
-❢ Currently this script is not yet fully idempotent. Which means running it multiple times might cause things to break. Generally this should be fine but don't count on it.
+❢ Running the script again makes a new, empty installation. The existing one is set aside as a backup (see below).
 
 
 Features:
@@ -37,10 +37,20 @@ minimal 2 cpu and 2GB memory
 The script installs PostgreSQL 18 from postgresql.org. If another PostgreSQL service is
 running or enabled, the script exits, because both would use the same port.
 
-An existing `/etc/dcache` directory is moved as a whole to `/etc/dcache.old`, so config
-files that belong together stay together. Older backups are kept as `/etc/dcache.old.~1~`,
-`/etc/dcache.old.~2~`, etc. An existing `/etc/grid-security/storage-authzdb` is backed up
-the same way.
+If there already is a dCache installation, the script lists what it found and asks for
+confirmation. It then sets everything aside and makes a clean, empty installation. Nothing
+is deleted: all parts are renamed with the same suffix, for example `_old_20261214_153000`.
+This applies to:
+
+- the configuration: `/etc/dcache` and `/etc/grid-security/storage-authzdb`
+- the pool directories in the data directory
+- the files in the fake tape directory, if you use `--hsmbase`
+- the Zookeeper data in `/var/lib/dcache/zookeeper`
+- the PostgreSQL databases `chimera`, `pinmanager` and `bulk`
+
+Backups with the same suffix belong together: an old database can only be used with the old
+pools. They keep using disk space until you remove them. If you use a different data directory
+or fake tape directory than before, the old directory stays where it is.
 
 ❢ DON'T RUN THIS ON A PRODUCTION SERVER!<br>
 ❢ Use on a test system only, at your own risk!

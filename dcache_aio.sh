@@ -7,10 +7,10 @@
 # (it's only needed to start the service). If /etc/grid-security already
 # contains hostcert.pem and hostkey.pem, those are reused instead.
 #
-# An existing /etc/dcache directory is moved as a whole to /etc/dcache.old,
-# so config files that belong together stay together. Older backups are
-# kept as /etc/dcache.old.~N~. An existing /etc/grid-security/storage-authzdb
-# is backed up the same way.
+# If there already is a dCache installation, the script shows what it found
+# and asks for confirmation. It then sets aside the configuration, pools,
+# databases, Zookeeper data and fake tape files, by adding the same suffix
+# to all of them (_old_<date>_<time>), and makes a clean installation.
 #
 # The script installs its own PostgreSQL version. It exits if another
 # PostgreSQL service is running or enabled.
@@ -45,6 +45,7 @@ function show_help {
     echo "If not provided, you will be prompted to enter them,"
     echo "and asked whether you want a fake tape backend."
     echo
+    echo "An existing dCache installation is set aside as a backup, after confirmation."
     echo "The script exits if another PostgreSQL version is running or enabled."
     echo
     echo "Information about dCache itself can be found at: https://www.dcache.org"
@@ -56,14 +57,63 @@ log() {
     echo "$symbol $*"
 }
 
-# Move an existing file or directory out of the way to <path>.old.
-# A previous <path>.old is kept as <path>.old.~N~.
-# --no-target-directory makes sure a directory is renamed instead of moved into an existing <path>.old.
+# All backups of one run get the same suffix, because they belong together:
+# a database can only be used with the pools of the same installation.
+backup_suffix="_old_$(date +%Y%m%d_%H%M%S)"
+backups=()
+
+# Move an existing file or directory out of the way to <path>_old_<date>_<time>.
+# --no-target-directory makes sure a directory is renamed instead of moved into an existing directory.
 function backup_file {
-    if [ -e "$1" ]; then
-        log "  Existing $1 found; moving it out of the way."
-        mv --verbose --no-target-directory --backup=numbered "$1" "$1.old"
+    local path="${1%/}"
+    if [ -e "$path" ]; then
+        log "  Existing $path found; moving it out of the way."
+        if ! mv --verbose --no-target-directory "$path" "${path}${backup_suffix}"; then
+            log "Could not move $path out of the way. Exit"
+            exit 1
+        fi
+        backups+=("${path}${backup_suffix}")
     fi
+}
+
+# Rename the existing dCache databases to <name>_old_<date>_<time>.
+# This is done in a single transaction: either all databases are renamed, or none.
+function backup_databases {
+    local database
+    local found=()
+    local sql=""
+    for database in $PG_DB; do
+        if db_exists "$database"; then
+            found+=("$database")
+            sql+="ALTER DATABASE ${database} RENAME TO ${database}${backup_suffix};"
+        fi
+    done
+    if [ "${#found[@]}" -eq 0 ]; then
+        return
+    fi
+    log "  Existing databases found; renaming them: ${found[*]}"
+    if ! su - postgres -c "psql --quiet -v ON_ERROR_STOP=1" <<< "BEGIN; $sql COMMIT;"; then
+        log "Could not rename the databases. Maybe they are still in use? Exit"
+        exit 1
+    fi
+    for database in "${found[@]}"; do
+        backups+=("PostgreSQL database ${database}${backup_suffix}")
+    done
+}
+
+# Check if a directory contains files (a new file system may contain lost+found)
+function has_files {
+    [ -n "$(find "$1" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit 2>/dev/null)" ]
+}
+
+# Function to check if a PostgreSQL user exists
+function user_exists {
+    su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$1'\"" | grep -q 1
+}
+
+# Function to check if a PostgreSQL database exists
+function db_exists {
+    su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$1'\"" | grep -q 1
 }
 
 # List PostgreSQL services that are running or enabled, other than the version we need.
@@ -76,6 +126,12 @@ function other_postgres_services {
 
 # PostgreSQL version to install
 pg_version=18
+pg_data="/var/lib/pgsql/${pg_version}/data"
+PG_USER="dcache"
+PG_DB="chimera pinmanager bulk"
+
+# dCache keeps the PoolManager configuration in Zookeeper
+zookeeper_dir="/var/lib/dcache/zookeeper"
 
 # Initializing default values for variables
 DATADIR=""
@@ -219,6 +275,54 @@ else
 fi
 log "PASSWD is set to: $PASSWD"
 
+# Find out what already exists, and ask for confirmation before we set it aside
+existing=()
+for path in /etc/dcache /etc/grid-security/storage-authzdb; do
+    [ -e "$path" ] && existing+=("Configuration:   $path")
+done
+for path in "${DATADIR%/}/pool-1" "${DATADIR%/}/tapepool-1"; do
+    [ -e "$path" ] && existing+=("Pool directory:  $path")
+done
+if [ "$fake_tape" = true ] && has_files "$HSMBASE"; then
+    if mountpoint --quiet "$HSMBASE"; then
+        log "$HSMBASE contains files, but can't be set aside because it is a mount point."
+        log "Please use a directory inside it for --hsmbase. Exit"
+        exit 1
+    fi
+    existing+=("Fake tape files: $HSMBASE")
+fi
+[ -e "$zookeeper_dir" ] && existing+=("Zookeeper data:  $zookeeper_dir")
+if [ -f "$pg_data/PG_VERSION" ]; then
+    # PostgreSQL has to run to see which databases there are
+    if ! systemctl start "postgresql-${pg_version}"; then
+        log "Could not start PostgreSQL to look for existing databases. Exit"
+        exit 1
+    fi
+    for database in $PG_DB; do
+        db_exists "$database" && existing+=("Database:        $database")
+    done
+fi
+
+if [ "${#existing[@]}" -gt 0 ]; then
+    echo
+    log "WARNING: found (parts of) an existing dCache installation:"
+    printf '    %s\n' "${existing[@]}"
+    echo
+    echo "If you continue, dCache will be stopped and a clean installation will be made."
+    echo "Everything listed above will be set aside, not deleted: the names get the suffix"
+    echo "'${backup_suffix}'. The new dCache will not contain your existing files."
+    echo "The backups keep using disk space until you remove them."
+    echo
+    read -r -p "Do you want to continue? (y/n) " answer
+    case $answer in
+        [Yy]* ) ;;
+        * )
+            echo "Exiting. The existing installation has not been changed."
+            exit 0
+            ;;
+    esac
+fi
+
 
 # Set locales for postgres dbinit
 dnf install -y glibc-locale-source glibc-langpack-en
@@ -332,10 +436,11 @@ else
 fi
 
 
-# If dCache is already running, stop it
-if systemctl --quiet is-active dcache.target ; then
-    log "dCache is running. Stopping it..."
-    systemctl stop dcache.target
+# If dCache is already installed, stop it.
+# Name the services too, so that systemctl waits until they have really stopped.
+if systemctl cat dcache.target > /dev/null 2>&1 ; then
+    log "Stopping dCache, in case it is running..."
+    systemctl stop dcache.target 'dcache@*.service'
 fi
 
 
@@ -372,7 +477,6 @@ else
         exit 1
     fi
 fi
-pg_data="/var/lib/pgsql/${pg_version}/data"
 if [ -f "$pg_data/PG_VERSION" ]; then
     log "PostgreSQL data directory $pg_data is already initialized."
 else
@@ -387,7 +491,18 @@ sed -i -E '/all\s+all/s/scram-sha-256/trust/' "$pg_data/pg_hba.conf"
 
 sudo systemctl restart "postgresql-${pg_version}"
 
-# Move an existing dCache configuration out of the way as a whole.
+# Set aside an existing dCache installation.
+# Databases go first, because that is most likely to fail (if they are still in use).
+log "Setting aside an existing dCache installation, if there is one."
+backup_databases
+backup_file "$zookeeper_dir"
+backup_file "${DATADIR%/}/pool-1"
+backup_file "${DATADIR%/}/tapepool-1"
+if [ "$fake_tape" = true ] && has_files "$HSMBASE"; then
+    backup_file "$HSMBASE"
+    mkdir -p "$HSMBASE"
+fi
+# Move the configuration as a whole.
 # An existing dcache.conf could be dangerous. It might point to a production database elsewhere, causing damage!
 backup_file /etc/dcache
 
@@ -405,20 +520,6 @@ fi
 #su - postgres -c "createdb chimera"
 #su - postgres -c "psql -c \"ALTER USER dcache WITH SUPERUSER;\""
 
-
-# Function to check if a PostgreSQL user exists
-function user_exists {
-    su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$1'\"" | grep -q 1
-}
-
-# Function to check if a PostgreSQL database exists
-function db_exists {
-    su - postgres -c "psql -tAc \"SELECT 1 FROM pg_database WHERE datname='$1'\"" | grep -q 1
-}
-
-# Variables
-PG_USER="dcache"
-PG_DB="chimera pinmanager bulk"
 
 # Check and create PostgreSQL user
 if user_exists "$PG_USER"; then
@@ -709,4 +810,11 @@ echo "The api is available at: https://localhost:3880/api/v1/"
 if [ "$fake_tape" = true ]; then
     echo
     echo "Files written to /home/tester/tape are flushed to the fake tape backend in: $HSMBASE"
+fi
+
+if [ "${#backups[@]}" -gt 0 ]; then
+    echo
+    echo "WARNING: your previous dCache installation was set aside. These backups belong together:"
+    printf '    %s\n' "${backups[@]}"
+    echo "They keep using disk space until you remove them."
 fi
