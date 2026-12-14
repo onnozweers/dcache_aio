@@ -39,5 +39,22 @@ files that belong together stay together. Older backups are kept as `/etc/dcache
 `/etc/dcache.old.~2~`, etc. An existing `/etc/grid-security/storage-authzdb` is backed up
 the same way.
 
+## dCacheView
+
+The web interface, dCacheView, is available at https://localhost:3880/, or at
+`https://<hostname>:3880/` if the server can be reached from outside. For uploads and
+downloads, it uses the WebDAV door on port 2880 of the same host name.
+
+With a self-signed certificate, open both ports in your browser, using the same host name
+(e.g. https://localhost:3880/ and https://localhost:2880/), and accept the certificate.
+Otherwise uploads and downloads may fail.
+
+If the server can't be reached directly, for example a VM behind NAT, you can forward both
+ports with ssh and use the localhost addresses. Keep the port numbers the same:
+
+    ssh -L 3880:localhost:3880 -L 2880:localhost:2880 <user>@<server>
+
+## Warning
+
 ❢ DON'T RUN THIS ON A PRODUCTION SERVER!<br>
 ❢ Use on a test system only, at your own risk!
