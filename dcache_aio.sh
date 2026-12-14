@@ -432,9 +432,6 @@ log "Writing dCache configuration files."
 log "  /etc/dcache/dcache.conf"
 echo "dcache.layout=mylayout" > /etc/dcache/dcache.conf
 
-defaultIP=$(ip -4 addr show "$(ip -4 route show default | awk '{print $5}')" | grep "inet " | awk '{print $2}' |cut -d "/" -f 1
-)
-log "Default IP is: $defaultIP"
 layoutfile="/etc/dcache/layouts/mylayout.conf"
 log "  $layoutfile"
 if [ -f "$layoutfile" ]; then
@@ -464,9 +461,17 @@ dcache.broker.scheme = core
 [dCacheDomain/webdav]
  webdav.authn.protocol = https
  webdav.authn.basic = true
+# Relay downloads through the door. Otherwise browsers are redirected to a pool,
+# on an address and port where they don't trust the self-signed certificate.
+# Don't do this in production: there you want the door to redirect clients to the
+# pools (the default), because that performs and scales much better.
+ webdav.redirect.on-read = false
+# Leave out the default tag 'dcache-view', so that dCacheView doesn't look up this door.
+# It then uses port 2880 on the host name in the browser's address bar. That works
+# both with localhost (e.g. a VM behind NAT) and with an external host name.
+ webdav.loginbroker.tags = cdmi,\${dcache.loginbroker.tags}
 
 [dCacheDomain/frontend]
-frontend.static!dcache-view.endpoints.webdav=https://${defaultIP}:2880
 [dCacheDomain/bulk]
 EOF
 
@@ -674,6 +679,12 @@ echo "Getting a macaroon authentication token:"
 echo "curl -k -u tester:$PASSWD -X POST -H 'Content-Type: application/macaroon-request' -d '{ \"caveats\"  : [ \"path:/home/tester/\", \"activity:DOWNLOAD,LIST,UPLOAD,DELETE,MANAGE,READ_METADATA,UPDATE_METADATA,STAGE\" ], \"validity\" : \"PT12H\" }' --fail https://localhost:2880/"
 echo
 echo "The api is available at: https://localhost:3880/api/v1/"
+echo
+echo "dCacheView, the web interface, is available at: https://localhost:3880/"
+echo "or, if this server can be reached from outside, at: https://<hostname>:3880/"
+echo "If you use a self-signed certificate, first open port 2880 on the same host name in your browser"
+echo "(e.g. https://localhost:2880/) and accept the certificate there too."
+echo "Otherwise uploads and downloads in dCacheView may fail."
 if [ "$fake_tape" = true ]; then
     echo
     echo "Files written to /home/tester/tape are flushed to the fake tape backend in: $HSMBASE"
