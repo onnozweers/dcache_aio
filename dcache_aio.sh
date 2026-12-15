@@ -961,7 +961,10 @@ fi
 log "Installing Rclone"
 rclone_users=()
 if ! command -v rclone > /dev/null; then
-    dnf install -y epel-release
+    # epel-release recommends SELinux policy modules for EPEL packages. Rclone doesn't need them,
+    # and rebuilding the SELinux policy may fail. It also suggests to enable the CRB repository;
+    # Rclone doesn't need that either.
+    dnf install -y --setopt=install_weak_deps=False epel-release
     dnf install -y rclone
 fi
 if command -v rclone > /dev/null; then
