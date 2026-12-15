@@ -46,7 +46,7 @@ is deleted: all parts are renamed with the same suffix, for example `_old_202612
 This applies to:
 
 - the configuration: `/etc/dcache`, `/etc/grid-security/storage-authzdb` and, if it was
-  changed, `/root/.ada/ada.conf`
+  changed, `/etc/ada.conf`
 - the pool directories in the data directory
 - the files in the fake tape directory, if you use `--hsmbase`
 - the Zookeeper data in `/var/lib/dcache/zookeeper`
@@ -62,9 +62,16 @@ recognize the server.
 ## Ada
 
 The script installs [Ada](https://github.com/sara-nl/dcache-pyclient) in `/opt/dcache-pyclient`,
-with a link in `/usr/bin`. It is configured for root: the API address is in
-`/root/.ada/ada.conf` and the account of the test user is in `/root/.netrc`. Other entries in
-`/root/.netrc` are kept. With a self-signed certificate, Ada needs the option `--no-verify`:
+with a link in `/usr/bin`. The API address is in `/etc/ada.conf`, for all users. Ada reads the
+account of the test user from `~/.netrc`. The script stores it there for root, and for the user
+who started the script with `sudo`. Other entries in `~/.netrc` are kept.
+
+Other users can add this line to their own `~/.netrc`, and make it readable only for
+themselves (`chmod 600 ~/.netrc`); Ada refuses it otherwise:
+
+    machine localhost login tester password <password>
+
+With a self-signed certificate, Ada needs the option `--no-verify`:
 
     ada-cli --no-verify whoami
     ada-cli --no-verify list /home/tester

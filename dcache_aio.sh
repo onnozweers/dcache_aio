@@ -13,7 +13,8 @@
 # to all of them (_old_<date>_<time>), and makes a clean installation.
 #
 # The script also installs Ada, a command line client for the dCache API,
-# and configures it for root with the account of the test user.
+# and configures it with the account of the test user, for root and for the user
+# who started the script with sudo.
 #
 # The script installs its own PostgreSQL version. It exits if another
 # PostgreSQL service is running or enabled.
@@ -130,13 +131,14 @@ function other_postgres_services {
     } | awk '{print $1}' | grep -v -x -F "postgresql-${pg_version}.service" | sort -u | paste -s -d " "
 }
 
-# Print the configuration for Ada.
+# Print the system-wide configuration for Ada.
+# Ada expands ~, so each user reads their own netrc file.
 # The config file that comes with Ada has a placeholder for tokenfile, that takes
 # precedence over netrcfile. So we have to make tokenfile empty.
 function ada_config {
     echo "api=https://localhost:3880/api/v1"
     echo "tokenfile="
-    echo "netrcfile=/root/.netrc"
+    echo "netrcfile=~/.netrc"
 }
 
 # Check if there is a configuration for Ada that differs from ours
@@ -144,11 +146,21 @@ function has_other_ada_config {
     [ -e "$ada_conf" ] && ! ada_config | cmp --silent - "$ada_conf"
 }
 
-# Store the account of the test user in the netrc file, and keep all other entries.
+# Store the account of the test user in the netrc file of the given user, and keep all other entries.
 # Our entry goes first, because clients may ignore entries after a 'default' entry.
 function update_netrc {
+    local user="$1"
     local entry="machine localhost login tester password"
     local others=""
+    local home
+    local netrc_file
+    home=$(getent passwd "$user" | cut -d: -f6)
+    if [ ! -d "$home" ]; then
+        log "Home directory of $user not found. Not storing the account of the test user for $user."
+        return
+    fi
+    netrc_file="${home%/}/.netrc"
+    log "  $netrc_file"
     if [[ "$PASSWD" =~ [[:space:]] ]]; then
         log "The password contains white space, which is not possible in $netrc_file. Skipping it."
         return
@@ -160,7 +172,10 @@ function update_netrc {
             return
         fi
     fi
-    (umask 077; touch "$netrc_file")
+    # Ada refuses a netrc file that others can read
+    if [ ! -e "$netrc_file" ]; then
+        install -m 600 -o "$user" -g "$(id -gn "$user")" /dev/null "$netrc_file"
+    fi
     chmod 600 "$netrc_file"
     {
         echo "$entry $PASSWD"
@@ -172,8 +187,7 @@ function update_netrc {
 
 # Ada, the command line client for the dCache API
 ada_dir="/opt/dcache-pyclient"
-ada_conf="/root/.ada/ada.conf"
-netrc_file="/root/.netrc"
+ada_conf="/etc/ada.conf"
 
 # PostgreSQL version to install
 pg_version=18
@@ -880,11 +894,17 @@ if python3 -m venv "$ada_dir" && "$ada_dir/bin/pip" install --quiet --upgrade dc
     if has_other_ada_config; then
         backup_file "$ada_conf"
     fi
-    mkdir -p "$(dirname "$ada_conf")"
     ada_config > "$ada_conf"
+    chmod 644 "$ada_conf"
 
-    log "  $netrc_file"
-    update_netrc
+    # Each user needs the account of the test user in their own netrc file
+    ada_users=(root)
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" > /dev/null 2>&1; then
+        ada_users+=("$SUDO_USER")
+    fi
+    for user in "${ada_users[@]}"; do
+        update_netrc "$user"
+    done
 else
     log "Installing Ada failed. Continuing without it."
 fi
@@ -914,7 +934,9 @@ echo
 echo "The api is available at: https://localhost:3880/api/v1/"
 if [ "$ada_installed" = true ]; then
     echo
-    echo "Ada, a command line client for the API, is configured for root with the tester account."
+    echo "Ada, a command line client for the API, is configured with the tester account for: ${ada_users[*]}"
+    echo "Other users can add this line to their ~/.netrc (chmod 600):"
+    echo "machine localhost login tester password $PASSWD"
     echo "With a self-signed certificate, it needs the option --no-verify. Some examples:"
     echo "$ada_command --no-verify whoami"
     echo "$ada_command --no-verify list /home/tester"
