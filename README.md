@@ -38,8 +38,13 @@ Example:
 Tested on AlmaLinux 9.6 and 10<br>
 minimal 2 cpu and 2GB memory
 
-The script installs PostgreSQL 18 from postgresql.org. If another PostgreSQL service is
+The script installs PostgreSQL 19 from postgresql.org. If another PostgreSQL service is
 running or enabled, the script exits, because both would use the same port.
+
+This also happens on a server where an earlier version of this script installed PostgreSQL 18.
+If you disable PostgreSQL 18 (`systemctl disable --now postgresql-18`), its databases stay in
+`/var/lib/pgsql/18/data`, and the script makes a new installation with empty databases in
+PostgreSQL 19. The script doesn't upgrade the old databases.
 
 If there already is a dCache installation, the script lists what it found and asks for
 confirmation. It then sets everything aside and makes a clean, empty installation. Nothing
