@@ -27,6 +27,9 @@
 # Optionally, you can specify a directory for a fake tape backend
 # (not the same as the data directory). Without it, no tape backend is set up.
 
+# The script asks which dCache version to install, unless you specify it
+# with --dcache-version (latest, a release series like 12.1, or a version like 12.1.1).
+
 # Tested on AlmaLinux 9.6 and 10
 # minimal 2 cpu and 2GB memory
 
@@ -41,11 +44,16 @@ function show_help {
     echo "Do not run this on a production system!"
     echo "It must be run as root."
     echo
-    echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>]"
+    echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>] [--dcache-version=<version>]"
     echo "  --datadir=DIR   Specify the data directory."
     echo "  --passwd=PASS   Specify the password."
     echo "  --hsmbase=DIR   Optional: set up a fake tape backend in DIR (not same as datadir)."
     echo "                  Without it, no tape backend is set up."
+    echo "  --dcache-version=VERSION"
+    echo "                  Optional: the dCache version to install, without asking:"
+    echo "                  'latest', a release series like '12.1' (its latest version),"
+    echo "                  or an exact version like '12.1.1'."
+    echo "                  Without it, you choose the version from a menu."
     echo
     echo "Both --datadir and --passwd are required."
     echo "If not provided, you will be prompted to enter them,"
@@ -130,6 +138,43 @@ function other_postgres_services {
         systemctl list-units --type=service --state=active,activating --plain --no-legend 'postgresql*'
         systemctl list-unit-files --type=service --state=enabled --no-legend 'postgresql*'
     } | awk '{print $1}' | grep -v -x -F "postgresql-${pg_version}.service" | sort -u | paste -s -d " "
+}
+
+# Print the index of the highest of the given version numbers
+function index_of_highest_version {
+    local i=0
+    local version
+    for version in "$@"; do
+        echo "$version $i"
+        i=$((i + 1))
+    done | sort -V -k1,1 | tail -n 1 | cut -d ' ' -f 2
+}
+
+# Print the index of the first argument in the other arguments, or nothing if it isn't there
+function index_of {
+    local wanted="$1"
+    shift
+    local i=0
+    local value
+    for value in "$@"; do
+        if [ "$value" = "$wanted" ]; then
+            echo "$i"
+            return
+        fi
+        i=$((i + 1))
+    done
+}
+
+# Print the index of the dCache version to install, from the given version numbers.
+# Without --dcache-version, print nothing.
+function index_of_dcache_version {
+    local wanted="$1"
+    shift
+    case "$wanted" in
+        "") ;;
+        latest) index_of_highest_version "$@" ;;
+        *) index_of "$wanted" "$@" ;;
+    esac
 }
 
 # Print the system-wide configuration for Ada.
@@ -249,6 +294,7 @@ zookeeper_dir="/var/lib/dcache/zookeeper"
 DATADIR=""
 HSMBASE=""
 PASSWD=""
+DCACHE_VERSION=""
 interactive=false
 
 # Parse command line arguments
@@ -264,6 +310,9 @@ do
         --passwd=*)
         PASSWD="${arg#*=}"
         ;;
+        --dcache-version=*)
+        DCACHE_VERSION="${arg#*=}"
+        ;;
         --help|-h)
         show_help
         exit 0
@@ -275,6 +324,11 @@ do
         ;;
     esac
 done
+
+if [ -n "$DCACHE_VERSION" ] && ! [[ "$DCACHE_VERSION" =~ ^(latest|[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
+    echo "Invalid dCache version: '$DCACHE_VERSION'. Use 'latest', a release series like '12.1', or a version like '12.1.1'."
+    exit 1
+fi
 
 # Most steps need root, so fail early without it
 if [ "$EUID" -ne 0 ]; then
@@ -474,18 +528,41 @@ HTML=$(curl -s "$PAGE_URL")
 mapfile -t VERSIONS < <(echo "$HTML" | ./htmlq -t 'h2#binary-packages + ul li a')
 mapfile -t LINKS < <(echo "$HTML" | ./htmlq 'h2#binary-packages + ul li a' --attribute href)
 
-# Display menu
-log "Select major and minor verion:"
-select VER in "${VERSIONS[@]}"; do
-    if [[ -n "$VER" ]]; then
-        INDEX=$((REPLY - 1))
-        SELECTED_URL="${PAGE_URL}${LINKS[$INDEX]}"
-        log "You selected: $VER"
-        break
+if [ "${#VERSIONS[@]}" -eq 0 ]; then
+    log "Could not find any dCache versions on $PAGE_URL. Exit"
+    exit 1
+fi
+
+if [ -n "$DCACHE_VERSION" ]; then
+    # The menu has release series like 'v12.1.x'
+    series=()
+    for VER in "${VERSIONS[@]}"; do
+        series+=("$(grep -o -E '[0-9]+\.[0-9]+' <<< "$VER" | head -n 1)")
+    done
+    if [ "$DCACHE_VERSION" = latest ]; then
+        INDEX=$(index_of_dcache_version latest "${series[@]}")
     else
-        log "Invalid selection."
+        INDEX=$(index_of_dcache_version "$(cut -d . -f 1,2 <<< "$DCACHE_VERSION")" "${series[@]}")
     fi
-done
+    if [ -z "$INDEX" ]; then
+        log "dCache $DCACHE_VERSION not found on $PAGE_URL. Available release series: ${series[*]}. Exit"
+        exit 1
+    fi
+    SELECTED_URL="${PAGE_URL}${LINKS[$INDEX]}"
+    log "Selected: ${VERSIONS[$INDEX]}"
+else
+    log "Select major and minor version:"
+    select VER in "${VERSIONS[@]}"; do
+        if [[ -n "$VER" ]]; then
+            INDEX=$((REPLY - 1))
+            SELECTED_URL="${PAGE_URL}${LINKS[$INDEX]}"
+            log "You selected: $VER"
+            break
+        else
+            log "Invalid selection."
+        fi
+    done
+fi
 
 export COLUMNS=1
 
@@ -498,18 +575,41 @@ HTML2=$(curl -s "$PAGE2_URL")
 mapfile -t PACKAGES < <(echo "$HTML2" | ./htmlq -t 'table.releases td.link a' | grep -v '^[[:space:]]*$' |grep rpm)
 mapfile -t PACKAGELINKS < <(echo "$HTML2" | ./htmlq 'table.releases td.link a' --attribute href | grep -v '^[[:space:]]*$' |grep rpm)
 
-# Display menu
-log "Select patch version:"
-select PACK in "${PACKAGES[@]}"; do
-    if [[ -n "$PACK" ]]; then
-        INDEX=$((REPLY - 1))
-        SELECTED_PACKAGE_URL="${DCACHE_BASE_URL}${PACKAGELINKS[$INDEX]}"
-        log "You selected: $PACK"
-        break
+if [ "${#PACKAGES[@]}" -eq 0 ]; then
+    log "Could not find any dCache rpm on $PAGE2_URL. Exit"
+    exit 1
+fi
+
+if [ -n "$DCACHE_VERSION" ]; then
+    # The packages look like 'dCache 12.1.1 (rpm)'
+    package_versions=()
+    for PACK in "${PACKAGES[@]}"; do
+        package_versions+=("$(grep -o -E '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]()]*' <<< "$PACK" | head -n 1)")
+    done
+    if [[ "$DCACHE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        INDEX=$(index_of_dcache_version "$DCACHE_VERSION" "${package_versions[@]}")
     else
-        log "Invalid selection."
+        INDEX=$(index_of_dcache_version latest "${package_versions[@]}")
     fi
-done
+    if [ -z "$INDEX" ]; then
+        log "dCache $DCACHE_VERSION not found on $PAGE2_URL. Available versions: ${package_versions[*]}. Exit"
+        exit 1
+    fi
+    SELECTED_PACKAGE_URL="${DCACHE_BASE_URL}${PACKAGELINKS[$INDEX]}"
+    log "Selected: ${PACKAGES[$INDEX]}"
+else
+    log "Select patch version:"
+    select PACK in "${PACKAGES[@]}"; do
+        if [[ -n "$PACK" ]]; then
+            INDEX=$((REPLY - 1))
+            SELECTED_PACKAGE_URL="${DCACHE_BASE_URL}${PACKAGELINKS[$INDEX]}"
+            log "You selected: $PACK"
+            break
+        else
+            log "Invalid selection."
+        fi
+    done
+fi
 dcache_rpm=$SELECTED_PACKAGE_URL
 dcache_basename=$(basename "$dcache_rpm")
 
