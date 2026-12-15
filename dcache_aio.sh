@@ -14,7 +14,7 @@
 #
 # The script also installs Ada, a command line client for the dCache API,
 # and configures it with the account of the test user, for root and for the user
-# who started the script with sudo. It also installs Rclone, with a remote called 'dcache:'.
+# who started the script with sudo. It does the same for Rclone, with a remote called 'dcache:'.
 #
 # The script installs its own PostgreSQL version. It exits if another
 # PostgreSQL service is running or enabled.
@@ -186,27 +186,55 @@ function update_netrc {
     } > "$netrc_file"
 }
 
-# Add a remote 'dcache:' to the Rclone configuration, or update it, and keep all other remotes.
+# Run Rclone as the given user (with home directory and config file), followed by its arguments.
+# Then the user owns the files and directories that Rclone creates.
+function rclone_as_user {
+    local user="$1" home="$2" config="$3"
+    shift 3
+    runuser -u "$user" -- env HOME="$home" rclone --config "$config" --ask-password=false "$@"
+}
+
+# Add a remote 'dcache:' to the Rclone configuration of the given user, or update it,
+# and keep all other remotes.
 function update_rclone_config {
+    local user="$1"
     local url="https://localhost:2880"
-    if grep -q '^\[dcache\]' "$rclone_conf" 2>/dev/null &&
-       ! rclone --config "$rclone_conf" --ask-password=false config show dcache | grep -q -x -F "url = $url"; then
-        log "$rclone_conf already has another remote called 'dcache'. Not changing it."
+    local home
+    local rclone_conf
+    home=$(getent passwd "$user" | cut -d: -f6)
+    if [ ! -d "$home" ]; then
+        log "Home directory of $user not found. Not configuring Rclone for $user."
         return 1
     fi
+    rclone_conf="${home%/}/.config/rclone/rclone.conf"
+    log "  $rclone_conf"
+    local remote
+    if grep -q '^\[dcache\]' "$rclone_conf" 2>/dev/null; then
+        if ! remote=$(rclone_as_user "$user" "$home" "$rclone_conf" config show dcache); then
+            log "Could not read $rclone_conf; see the messages above."
+            return 1
+        fi
+        if ! grep -q -x -F "url = $url" <<< "$remote"; then
+            log "$rclone_conf already has another remote called 'dcache'. Not changing it."
+            return 1
+        fi
+    fi
     # The certificate is self-signed, or not valid for localhost, so don't check it for this remote.
-    rclone --config "$rclone_conf" --ask-password=false config create dcache webdav \
+    # Only errors are of interest; they go to stderr.
+    rclone_as_user "$user" "$home" "$rclone_conf" config create dcache webdav \
         "url=$url" vendor=other user=tester "pass=$PASSWD" \
         override.no_check_certificate=true \
         --obscure --non-interactive > /dev/null
+    # Check the result: some Rclone versions exit with 0, even if they couldn't save the configuration.
+    if ! rclone_as_user "$user" "$home" "$rclone_conf" config show dcache 2> /dev/null | grep -q -x -F "url = $url"; then
+        log "Could not save the Rclone configuration for $user; see the messages above."
+        return 1
+    fi
 }
 
 # Ada, the command line client for the dCache API
 ada_dir="/opt/dcache-pyclient"
 ada_conf="/etc/ada.conf"
-
-# Rclone, a command line client for WebDAV and many other protocols
-rclone_conf="/root/.config/rclone/rclone.conf"
 
 # PostgreSQL version to install
 pg_version=18
@@ -898,6 +926,11 @@ fi
 # If this fails, we continue, because dCache itself works without it.
 log "Installing Ada, a command line client for the dCache API"
 ada_installed=false
+# Ada and Rclone are configured for root, and for the user who started the script with sudo
+client_users=(root)
+if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" > /dev/null 2>&1; then
+    client_users+=("$SUDO_USER")
+fi
 dnf install -y python3
 if python3 -m venv "$ada_dir" && "$ada_dir/bin/pip" install --quiet --upgrade dcache-pyclient; then
     ada_installed=true
@@ -917,11 +950,7 @@ if python3 -m venv "$ada_dir" && "$ada_dir/bin/pip" install --quiet --upgrade dc
     chmod 644 "$ada_conf"
 
     # Each user needs the account of the test user in their own netrc file
-    ada_users=(root)
-    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" > /dev/null 2>&1; then
-        ada_users+=("$SUDO_USER")
-    fi
-    for user in "${ada_users[@]}"; do
+    for user in "${client_users[@]}"; do
         update_netrc "$user"
     done
 else
@@ -930,18 +959,19 @@ fi
 
 # Install Rclone from EPEL. Like Ada, it's not essential, so we continue if this fails.
 log "Installing Rclone"
-rclone_installed=false
+rclone_users=()
 if ! command -v rclone > /dev/null; then
     dnf install -y epel-release
     dnf install -y rclone
 fi
 if command -v rclone > /dev/null; then
-    log "  $rclone_conf"
-    if update_rclone_config; then
-        rclone_installed=true
-    else
-        log "Rclone is not configured for this dCache. Continuing without it."
-    fi
+    for user in "${client_users[@]}"; do
+        if update_rclone_config "$user"; then
+            rclone_users+=("$user")
+        else
+            log "Rclone is not configured for this dCache for $user. Continuing without it."
+        fi
+    done
 else
     log "Installing Rclone failed. Continuing without it."
 fi
@@ -971,7 +1001,7 @@ echo
 echo "The api is available at: https://localhost:3880/api/v1/"
 if [ "$ada_installed" = true ]; then
     echo
-    echo "Ada, a command line client for the API, is configured with the tester account for: ${ada_users[*]}"
+    echo "Ada, a command line client for the API, is configured with the tester account for: ${client_users[*]}"
     echo "Other users can add this line to their ~/.netrc (chmod 600):"
     echo "machine localhost login tester password $PASSWD"
     echo "With a self-signed certificate, it needs the option --no-verify. Some examples:"
@@ -979,9 +1009,10 @@ if [ "$ada_installed" = true ]; then
     echo "$ada_command --no-verify list /home/tester"
     echo "$ada_command --no-verify upload README.md /home/tester/README-ada.md"
 fi
-if [ "$rclone_installed" = true ]; then
+if [ "${#rclone_users[@]}" -gt 0 ]; then
     echo
-    echo "Rclone is configured for root, with a remote called 'dcache:'. Some examples:"
+    echo "Rclone has a remote called 'dcache:' with the tester account, for: ${rclone_users[*]}"
+    echo "Some examples:"
     echo "rclone copy README.md dcache:/home/tester/rclone-test"
     echo "rclone ls dcache:/home/tester"
 fi

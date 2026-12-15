@@ -80,8 +80,9 @@ With a self-signed certificate, Ada needs the option `--no-verify`:
 ## Rclone
 
 The script installs [Rclone](https://rclone.org/) from EPEL, unless it is already installed. In
-`/root/.config/rclone/rclone.conf`, it adds a remote called `dcache:`, that uses the WebDAV door
-with the account of the test user. Other remotes are kept.
+`~/.config/rclone/rclone.conf`, it adds a remote called `dcache:`, that uses the WebDAV door
+with the account of the test user. It does this for root, and for the user who started the
+script with `sudo`. Other remotes are kept.
 
     rclone copy README.md dcache:/home/tester/rclone-test
     rclone ls dcache:/home/tester
