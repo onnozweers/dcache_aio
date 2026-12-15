@@ -50,6 +50,11 @@ It is meant for test systems only. Never for production.
 - Interactive mode: missing `--datadir` or `--passwd` are prompted for, the
   password is not echoed, and the user is asked whether they want a fake tape
   backend.
+- dCacheView works both through `localhost` and through an external host name, and
+  Ada works on the server itself. This depends on two WebDAV door settings that
+  belong together: `webdav.loginbroker.address = localhost` (for Ada) and
+  `webdav.loginbroker.tags` without `dcache-view` (so that dCacheView ignores
+  that address). Don't change one without the other.
 - `--hsmbase` is optional and must differ from the data directory.
 - Missing directories: offer to create them rather than failing.
 

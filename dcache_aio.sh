@@ -12,6 +12,10 @@
 # databases, Zookeeper data and fake tape files, by adding the same suffix
 # to all of them (_old_<date>_<time>), and makes a clean installation.
 #
+# The script also installs Ada, a command line client for the dCache API,
+# and configures it with the account of the test user, for root and for the user
+# who started the script with sudo.
+#
 # The script installs its own PostgreSQL version. It exits if another
 # PostgreSQL service is running or enabled.
 
@@ -47,6 +51,7 @@ function show_help {
     echo "If not provided, you will be prompted to enter them,"
     echo "and asked whether you want a fake tape backend."
     echo
+    echo "It also installs Ada, a command line client for the dCache API."
     echo "An existing dCache installation is set aside as a backup, after confirmation."
     echo "The script exits if another PostgreSQL version is running or enabled."
     echo
@@ -125,6 +130,64 @@ function other_postgres_services {
         systemctl list-unit-files --type=service --state=enabled --no-legend 'postgresql*'
     } | awk '{print $1}' | grep -v -x -F "postgresql-${pg_version}.service" | sort -u | paste -s -d " "
 }
+
+# Print the system-wide configuration for Ada.
+# Ada expands ~, so each user reads their own netrc file.
+# The config file that comes with Ada has a placeholder for tokenfile, that takes
+# precedence over netrcfile. So we have to make tokenfile empty.
+function ada_config {
+    echo "api=https://localhost:3880/api/v1"
+    echo "tokenfile="
+    echo "netrcfile=~/.netrc"
+}
+
+# Check if there is a configuration for Ada that differs from ours
+function has_other_ada_config {
+    [ -e "$ada_conf" ] && ! ada_config | cmp --silent - "$ada_conf"
+}
+
+# Store the account of the test user in the netrc file of the given user, and keep all other entries.
+# Our entry goes first, because clients may ignore entries after a 'default' entry.
+function update_netrc {
+    local user="$1"
+    local entry="machine localhost login tester password"
+    local others=""
+    local home
+    local netrc_file
+    home=$(getent passwd "$user" | cut -d: -f6)
+    if [ ! -d "$home" ]; then
+        log "Home directory of $user not found. Not storing the account of the test user for $user."
+        return
+    fi
+    netrc_file="${home%/}/.netrc"
+    log "  $netrc_file"
+    if [[ "$PASSWD" =~ [[:space:]] ]]; then
+        log "The password contains white space, which is not possible in $netrc_file. Skipping it."
+        return
+    fi
+    if [ -f "$netrc_file" ]; then
+        others=$(grep -v "^$entry " "$netrc_file")
+        if grep -q -E '(^|[[:space:]])machine[[:space:]]+localhost([[:space:]]|$)' <<< "$others"; then
+            log "$netrc_file already has another entry for localhost. Not changing it."
+            return
+        fi
+    fi
+    # Ada refuses a netrc file that others can read
+    if [ ! -e "$netrc_file" ]; then
+        install -m 600 -o "$user" -g "$(id -gn "$user")" /dev/null "$netrc_file"
+    fi
+    chmod 600 "$netrc_file"
+    {
+        echo "$entry $PASSWD"
+        if [ -n "$others" ]; then
+            echo "$others"
+        fi
+    } > "$netrc_file"
+}
+
+# Ada, the command line client for the dCache API
+ada_dir="/opt/dcache-pyclient"
+ada_conf="/etc/ada.conf"
 
 # PostgreSQL version to install
 pg_version=18
@@ -288,6 +351,7 @@ existing=()
 for path in /etc/dcache /etc/grid-security/storage-authzdb; do
     [ -e "$path" ] && existing+=("Configuration:   $path")
 done
+has_other_ada_config && existing+=("Configuration:   $ada_conf")
 for path in "${DATADIR%/}/pool-1" "${DATADIR%/}/tapepool-1"; do
     [ -e "$path" ] && existing+=("Pool directory:  $path")
 done
@@ -620,6 +684,11 @@ dcache.broker.scheme = core
 # It then uses port 2880 on the host name in the browser's address bar. That works
 # both with localhost (e.g. a VM behind NAT) and with an external host name.
  webdav.loginbroker.tags = cdmi,\${dcache.loginbroker.tags}
+# Ada does look up this door, to upload and download files. Without this setting, it can't
+# find the door if the server has no DNS name (e.g. a VM).
+# Warning: don't combine this with the tag 'dcache-view' above. dCacheView would then always
+# use localhost, and fail in browsers on other machines.
+ webdav.loginbroker.address = localhost
 
 [dCacheDomain/frontend]
 [dCacheDomain/bulk]
@@ -806,6 +875,40 @@ if [ "$fake_tape" = true ]; then
     # In the PoolManager, we don't need to save changes: they are saved into Zookeeper.
 fi
 
+# Install Ada in its own virtual environment, so it doesn't interfere with system packages.
+# If this fails, we continue, because dCache itself works without it.
+log "Installing Ada, a command line client for the dCache API"
+ada_installed=false
+dnf install -y python3
+if python3 -m venv "$ada_dir" && "$ada_dir/bin/pip" install --quiet --upgrade dcache-pyclient; then
+    ada_installed=true
+    ada_command="/usr/bin/ada-cli"
+    if [ ! -e "$ada_command" ]; then
+        ln -s "$ada_dir/bin/ada-cli" "$ada_command"
+    elif [ "$(readlink "$ada_command")" != "$ada_dir/bin/ada-cli" ]; then
+        log "$ada_command already exists. Not changing it."
+        ada_command="$ada_dir/bin/ada-cli"
+    fi
+
+    log "  $ada_conf"
+    if has_other_ada_config; then
+        backup_file "$ada_conf"
+    fi
+    ada_config > "$ada_conf"
+    chmod 644 "$ada_conf"
+
+    # Each user needs the account of the test user in their own netrc file
+    ada_users=(root)
+    if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" > /dev/null 2>&1; then
+        ada_users+=("$SUDO_USER")
+    fi
+    for user in "${ada_users[@]}"; do
+        update_netrc "$user"
+    done
+else
+    log "Installing Ada failed. Continuing without it."
+fi
+
 #echo "Next step: write some PoolManager configuration."
 #echo "Here is the default configuration:"
 #echo '---------------------------------------------------'
@@ -829,6 +932,16 @@ echo "Getting a macaroon authentication token:"
 echo "curl -k -u tester:$PASSWD -X POST -H 'Content-Type: application/macaroon-request' -d '{ \"caveats\"  : [ \"path:/home/tester/\", \"activity:DOWNLOAD,LIST,UPLOAD,DELETE,MANAGE,READ_METADATA,UPDATE_METADATA,STAGE\" ], \"validity\" : \"PT12H\" }' --fail https://localhost:2880/"
 echo
 echo "The api is available at: https://localhost:3880/api/v1/"
+if [ "$ada_installed" = true ]; then
+    echo
+    echo "Ada, a command line client for the API, is configured with the tester account for: ${ada_users[*]}"
+    echo "Other users can add this line to their ~/.netrc (chmod 600):"
+    echo "machine localhost login tester password $PASSWD"
+    echo "With a self-signed certificate, it needs the option --no-verify. Some examples:"
+    echo "$ada_command --no-verify whoami"
+    echo "$ada_command --no-verify list /home/tester"
+    echo "$ada_command --no-verify upload README.md /home/tester/README-ada.md"
+fi
 echo
 echo "dCacheView, the web interface, is available at: https://localhost:3880/"
 echo "or, if this server can be reached from outside, at: https://<hostname>:3880/"
