@@ -1,6 +1,5 @@
-# Check the script on every pull request and on every push to main.
-# This only checks the code. The script itself must run as root in a fresh VM,
-# so that is still tested by hand.
+# Check the shell scripts on every pull request and on every push to main.
+# This only checks the code. install-test.yml runs the script in fresh VMs.
 name: Checks
 
 on:
@@ -33,9 +32,12 @@ jobs:
           echo "$RUNNER_TEMP/shellcheck-${SHELLCHECK_VERSION}" >> "$GITHUB_PATH"
 
       - name: Check syntax
-        run: bash -n dcache_aio.sh
+        run: |
+          for script in dcache_aio.sh .github/ci/*.sh; do
+            bash -n "$script"
+          done
 
       - name: Run ShellCheck
         run: |
           shellcheck --version
-          shellcheck dcache_aio.sh
+          shellcheck dcache_aio.sh .github/ci/*.sh
