@@ -19,6 +19,7 @@ Features:
 - Sets up a webdav door with https
 - Sets up a frontend/api door with https
 - Installs [Ada](https://github.com/sara-nl/dcache-pyclient), a command line client for the dCache API
+- Installs [Rclone](https://rclone.org/), with a remote called `dcache:`
 - Supports interactive mode for input if parameters aren't provided.
 
 You'll need to specify two values or you will be prompted to give them.
@@ -75,6 +76,19 @@ With a self-signed certificate, Ada needs the option `--no-verify`:
 
     ada-cli --no-verify whoami
     ada-cli --no-verify list /home/tester
+
+## Rclone
+
+The script installs [Rclone](https://rclone.org/) from EPEL, unless it is already installed. In
+`~/.config/rclone/rclone.conf`, it adds a remote called `dcache:`, that uses the WebDAV door
+with the account of the test user. It does this for root, and for the user who started the
+script with `sudo`. Other remotes are kept.
+
+    rclone copy README.md dcache:/home/tester/rclone-test
+    rclone ls dcache:/home/tester
+
+For this remote, Rclone doesn't check the host certificate
+(`override.no_check_certificate = true`). Don't do this in production.
 
 ## dCacheView
 
