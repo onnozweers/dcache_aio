@@ -42,6 +42,10 @@ which is useful for automated tests:
 - `--dcache-version=12.1`: the latest version of the 12.1 release series
 - `--dcache-version=12.1.1`: exactly this version
 
+With `--yes`, the script doesn't ask whether to create missing directories, or whether to set
+aside an existing installation. If the script needs to ask a question but gets no input (for
+example in an automated run), it exits with an error, instead of waiting or asking again.
+
 Tested on AlmaLinux 9.6 and 10<br>
 minimal 2 cpu and 2GB memory
 

@@ -29,6 +29,8 @@
 
 # The script asks which dCache version to install, unless you specify it
 # with --dcache-version (latest, a release series like 12.1, or a version like 12.1.1).
+# With --yes, it doesn't ask whether to create missing directories or to set aside an
+# existing installation. If a question can't be answered (no input), the script exits.
 
 # Tested on AlmaLinux 9.6 and 10
 # minimal 2 cpu and 2GB memory
@@ -44,7 +46,7 @@ function show_help {
     echo "Do not run this on a production system!"
     echo "It must be run as root."
     echo
-    echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>] [--dcache-version=<version>]"
+    echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>] [--dcache-version=<version>] [--yes]"
     echo "  --datadir=DIR   Specify the data directory."
     echo "  --passwd=PASS   Specify the password."
     echo "  --hsmbase=DIR   Optional: set up a fake tape backend in DIR (not same as datadir)."
@@ -54,10 +56,13 @@ function show_help {
     echo "                  'latest', a release series like '12.1' (its latest version),"
     echo "                  or an exact version like '12.1.1'."
     echo "                  Without it, you choose the version from a menu."
+    echo "  --yes           Optional: answer yes to the questions whether to create missing"
+    echo "                  directories and to set aside an existing installation."
     echo
     echo "Both --datadir and --passwd are required."
     echo "If not provided, you will be prompted to enter them,"
     echo "and asked whether you want a fake tape backend."
+    echo "If a question can't be answered (no input, e.g. in an automated run), the script exits."
     echo
     echo "It also installs Ada, a command line client for the dCache API,"
     echo "and Rclone, with a remote called 'dcache:'."
@@ -138,6 +143,35 @@ function other_postgres_services {
         systemctl list-units --type=service --state=active,activating --plain --no-legend 'postgresql*'
         systemctl list-unit-files --type=service --state=enabled --no-legend 'postgresql*'
     } | awk '{print $1}' | grep -v -x -F "postgresql-${pg_version}.service" | sort -u | paste -s -d " "
+}
+
+# Ask a question and read the answer into the variable with the given name.
+# Further arguments are passed to read (e.g. -s for a password).
+# Without input (e.g. in an automated run), exit instead of asking again and again.
+function ask {
+    local prompt="$1"
+    local variable="$2"
+    shift 2
+    # read fails at the end of the input, also if the last line has no newline
+    # shellcheck disable=SC2229 # read the variable whose name is in $variable
+    if ! read -r "$@" -p "$prompt" "$variable" && [ -z "${!variable}" ]; then
+        echo
+        log "No input for the question: $prompt"
+        log "Use the command line options to run this script without questions; see --help. Exit"
+        exit 1
+    fi
+}
+
+# Ask a yes/no question. With --yes, answer yes without asking.
+function confirm {
+    local prompt="$1"
+    local answer
+    if [ "$ASSUME_YES" = true ]; then
+        echo "$prompt yes (--yes)"
+        return 0
+    fi
+    ask "$prompt" answer
+    [[ "$answer" =~ ^[Yy] ]]
 }
 
 # Print the index of the highest of the given version numbers
@@ -295,6 +329,7 @@ DATADIR=""
 HSMBASE=""
 PASSWD=""
 DCACHE_VERSION=""
+ASSUME_YES=false
 interactive=false
 
 # Parse command line arguments
@@ -312,6 +347,9 @@ do
         ;;
         --dcache-version=*)
         DCACHE_VERSION="${arg#*=}"
+        ;;
+        --yes)
+        ASSUME_YES=true
         ;;
         --help|-h)
         show_help
@@ -363,23 +401,19 @@ fi
 if [ -z "$DATADIR" ] || [ -z "$PASSWD" ]; then
     show_help
     echo
-    read -r -p "No or incomplete arguments provided. Do you want to continue and provide the values interactively? (y/n) " answer
-    case $answer in
-        [Yy]* )
-            echo "Continuing with interactive input..."
-            interactive=true
-            ;;
-        * )
-            echo "Exiting."
-            exit 0
-            ;;
-    esac
+    if confirm "No or incomplete arguments provided. Do you want to continue and provide the values interactively? (y/n) "; then
+        echo "Continuing with interactive input..."
+        interactive=true
+    else
+        echo "Exiting."
+        exit 0
+    fi
 fi
 
 # Prompt for DATADIR until it's not empty and exists (offer to create it)
 while true; do
   if [ -z "$DATADIR" ]; then
-    read -r -p "Enter DATADIR (a directory): " DATADIR
+    ask "Enter DATADIR (a directory): " DATADIR
     [ -z "$DATADIR" ] && echo "DATADIR cannot be empty." && continue
   fi
   if [ -d "$DATADIR" ]; then
@@ -387,10 +421,9 @@ while true; do
   elif [ -e "$DATADIR" ]; then
     echo "'$DATADIR' exists but is not a directory."
   else
-    read -r -p "Directory '$DATADIR' does not exist. Create it? (y/n) " answer
-    case $answer in
-      [Yy]* ) mkdir -p "$DATADIR" && break ;;
-    esac
+    if confirm "Directory '$DATADIR' does not exist. Create it? (y/n) "; then
+      mkdir -p "$DATADIR" && break
+    fi
   fi
   DATADIR=""
 done
@@ -401,7 +434,7 @@ fake_tape=false
 if [ -n "$HSMBASE" ]; then
   fake_tape=true
 elif [ "$interactive" = true ]; then
-  read -r -p "Do you want a fake tape backend? (y/n) " answer
+  ask "Do you want a fake tape backend? (y/n) " answer
   case $answer in
     [Yy]* ) fake_tape=true ;;
   esac
@@ -411,7 +444,7 @@ fi
 if [ "$fake_tape" = true ]; then
   while true; do
     if [ -z "$HSMBASE" ]; then
-      read -r -p "Enter HSMBASE (a directory, not the same as DATADIR): " HSMBASE
+      ask "Enter HSMBASE (a directory, not the same as DATADIR): " HSMBASE
       [ -z "$HSMBASE" ] && echo "HSMBASE cannot be empty." && continue
     fi
     if [ "$HSMBASE" == "$DATADIR" ]; then
@@ -421,10 +454,9 @@ if [ "$fake_tape" = true ]; then
     elif [ -e "$HSMBASE" ]; then
       echo "'$HSMBASE' exists but is not a directory."
     else
-      read -r -p "Directory '$HSMBASE' does not exist. Create it? (y/n) " answer
-      case $answer in
-        [Yy]* ) mkdir -p "$HSMBASE" && break ;;
-      esac
+      if confirm "Directory '$HSMBASE' does not exist. Create it? (y/n) "; then
+        mkdir -p "$HSMBASE" && break
+      fi
     fi
     HSMBASE=""
   done
@@ -432,7 +464,7 @@ fi
 
 # Prompt for PASSWD until it's not empty
 while [ -z "$PASSWD" ]; do
-  read -rsp "Enter PASSWD (cannot be empty): " PASSWD
+  ask "Enter PASSWD (cannot be empty): " PASSWD -s
   echo  # for newline
   if [ -z "$PASSWD" ]; then
     echo "PASSWD cannot be empty."
@@ -487,14 +519,10 @@ if [ "${#existing[@]}" -gt 0 ]; then
     echo "'${backup_suffix}'. The new dCache will not contain your existing files."
     echo "The backups keep using disk space until you remove them."
     echo
-    read -r -p "Do you want to continue? (y/n) " answer
-    case $answer in
-        [Yy]* ) ;;
-        * )
-            echo "Exiting. The existing installation has not been changed."
-            exit 0
-            ;;
-    esac
+    if ! confirm "Do you want to continue? (y/n) "; then
+        echo "Exiting. The existing installation has not been changed."
+        exit 0
+    fi
 fi
 
 
@@ -562,6 +590,11 @@ else
             log "Invalid selection."
         fi
     done
+    # select stops at the end of the input
+    if [ -z "${SELECTED_URL:-}" ]; then
+        log "No dCache version selected. Exit"
+        exit 1
+    fi
 fi
 
 export COLUMNS=1
@@ -609,6 +642,10 @@ else
             log "Invalid selection."
         fi
     done
+    if [ -z "${SELECTED_PACKAGE_URL:-}" ]; then
+        log "No dCache version selected. Exit"
+        exit 1
+    fi
 fi
 dcache_rpm=$SELECTED_PACKAGE_URL
 dcache_basename=$(basename "$dcache_rpm")
