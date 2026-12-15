@@ -237,7 +237,7 @@ ada_dir="/opt/dcache-pyclient"
 ada_conf="/etc/ada.conf"
 
 # PostgreSQL version to install
-pg_version=18
+pg_version=19
 pg_data="/var/lib/pgsql/${pg_version}/data"
 PG_USER="dcache"
 PG_DB="chimera pinmanager bulk"
@@ -300,7 +300,8 @@ esac
 other_postgres=$(other_postgres_services)
 if [ -n "$other_postgres" ]; then
     log "This script needs PostgreSQL ${pg_version}, but found other PostgreSQL services: ${other_postgres}"
-    log "If you don't need them, disable them with 'systemctl disable --now <service>' and try again. Exit"
+    log "If you don't need them, disable them with 'systemctl disable --now <service>' and try again."
+    log "Their databases are kept, for example in /var/lib/pgsql/<version>/data, but this script won't use them. Exit"
     exit 1
 fi
 
@@ -579,8 +580,8 @@ dnf install nmap-ncat -y
 
 # Install postgresql
 # Check for the setup program of the version we need, not for a package name:
-# other versions can be installed, and AlmaLinux 10 has its own postgresql18-server
-# package, that installs in a different location.
+# other versions can be installed, and AlmaLinux 10 has its own postgresqlNN-server
+# packages, that install in a different location.
 pg_setup="/usr/pgsql-${pg_version}/bin/postgresql-${pg_version}-setup"
 if [ -x "$pg_setup" ]; then
     log "PostgreSQL ${pg_version} is already installed."
