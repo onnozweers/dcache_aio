@@ -85,6 +85,10 @@ bash -n dcache_aio.sh
 shellcheck dcache_aio.sh
 ```
 
+GitHub Actions runs the same checks on every pull request
+(`.github/workflows/checks.yml`), with a fixed ShellCheck version. If you
+upgrade that version, fix or suppress any new findings in the same change.
+
 ## Workflow
 
 - Agents must **never commit or push to the upstream repository**. Work only
