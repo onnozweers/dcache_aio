@@ -879,8 +879,19 @@ fi
 # An existing dcache.conf could be dangerous. It might point to a production database elsewhere, causing damage!
 backup_file /etc/dcache
 
-# Install the dcache rpm
+# Install the dcache rpm.
+# dnf install doesn't replace a newer version, so then downgrade. A build from source
+# has the commit in its version, so a newer build can look older than the previous one.
+dcache_rpm_nevra=$(rpm -qp --queryformat '%{NAME}-%{VERSION}-%{RELEASE}' "$dcache_rpm_file")
 dnf install "$dcache_rpm_file" -y
+if ! rpm -q "$dcache_rpm_nevra" > /dev/null; then
+    log "A newer dCache version is installed; downgrading to $dcache_rpm_nevra"
+    dnf downgrade "$dcache_rpm_file" -y
+fi
+if ! rpm -q "$dcache_rpm_nevra" > /dev/null; then
+    log "Could not install $dcache_rpm_nevra; see the messages above. Exit"
+    exit 1
+fi
 # If this dCache version was already installed, dnf didn't touch it,
 # so /etc/dcache is still missing. Reinstall to get the default files back.
 if [ ! -d /etc/dcache ]; then
