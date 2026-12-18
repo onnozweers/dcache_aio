@@ -47,7 +47,7 @@ which is useful for automated tests:
 In the menu, you can also choose to build from source, and then enter a branch (default:
 master). The script downloads the latest commit of the branch from
 https://github.com/dCache/dcache to `/usr/local/src/dcache`, builds an rpm with Maven, without
-the tests of dCache itself, and installs it. Building takes 10 minutes or more, and Maven
+the tests of dCache itself, and installs it. Building takes a few minutes, and Maven
 downloads its dependencies to `/root/.m2`. Every run resets `/usr/local/src/dcache` to the
 latest commit of the branch; if it contains changes that are not committed, the script exits.
 

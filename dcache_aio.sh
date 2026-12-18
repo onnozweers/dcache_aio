@@ -30,7 +30,7 @@
 # The script asks which dCache version to install, unless you specify it
 # with --dcache-version (latest, a release series like 12.1, or a version like 12.1.1).
 # It can also build dCache from source: --dcache-version=source builds the master branch,
-# and --dcache-branch builds another branch. This takes 10 minutes or more.
+# and --dcache-branch builds another branch. This takes a few minutes.
 # With --yes, it doesn't ask whether to create missing directories or to set aside an
 # existing installation. If a question can't be answered (no input), the script exits.
 
@@ -62,7 +62,7 @@ function show_help {
     echo "                  Without it, you choose the version from a menu."
     echo "  --dcache-branch=BRANCH"
     echo "                  Optional: build this branch of dCache from source, without asking."
-    echo "                  Building takes 10 minutes or more."
+    echo "                  Building takes a few minutes."
     echo "  --yes           Optional: answer yes to the questions whether to create missing"
     echo "                  directories and to set aside an existing installation."
     echo
@@ -696,7 +696,7 @@ if [ "$DCACHE_VERSION" = source ]; then
     log "Commit: $(git -C "$dcache_src_dir" log -1 --format='%h %cd %s' --date=short)"
 
     # Skip the tests of dCache itself, to save time
-    log "Building dCache. This can take 10 minutes or more."
+    log "Building dCache. This takes a few minutes."
     if ! (cd "$dcache_src_dir" && mvn --batch-mode --no-transfer-progress clean package -am -pl packages/fhs -P rpm -DskipTests); then
         log "Building dCache failed; see the messages above. Exit"
         exit 1
