@@ -41,6 +41,15 @@ which is useful for automated tests:
 - `--dcache-version=latest`: the latest version on dcache.org
 - `--dcache-version=12.1`: the latest version of the 12.1 release series
 - `--dcache-version=12.1.1`: exactly this version
+- `--dcache-version=source`: build the master branch of dCache from source
+- `--dcache-branch=<branch>`: build another branch of dCache from source
+
+In the menu, you can also choose to build from source, and then enter a branch (default:
+master). The script downloads the latest commit of the branch from
+https://github.com/dCache/dcache to `/usr/local/src/dcache`, builds an rpm with Maven, without
+the tests of dCache itself, and installs it. Building takes 10 minutes or more, and Maven
+downloads its dependencies to `/root/.m2`. Every run resets `/usr/local/src/dcache` to the
+latest commit of the branch; if it contains changes that are not committed, the script exits.
 
 With `--yes`, the script doesn't ask whether to create missing directories, or whether to set
 aside an existing installation. If the script needs to ask a question but gets no input (for
