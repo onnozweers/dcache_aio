@@ -206,6 +206,72 @@ function index_of {
     done
 }
 
+# Read a download page of dcache.org and print its links, one per line: text, a tab, and the link.
+# 'series':   the release series, in the list after the heading 'Binary packages'
+#             (like 'v12.1.x' and 'release-12-1/')
+# 'packages': the packages of a release series, in the table 'releases'
+#             (like 'dCache 12.1.1 (rpm)' and '/old/downloads/1.9/repo/12.1/dcache-12.1.1-1.noarch.rpm')
+# This uses the HTML parser of Python, which is always installed on EL9 and EL10, because dnf needs it.
+function html_links {
+    python3 -I -c '
+import sys
+from html.parser import HTMLParser
+
+class Links(HTMLParser):
+    def __init__(self, kind):
+        super().__init__()
+        self.kind = kind
+        self.series_state = "before"    # before, heading, list, done
+        self.tables = 0                 # depth in <table class="releases">
+        self.cells = 0                  # depth in <td class="link"> in such a table
+        self.href = None
+        self.text = ""
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = (attrs.get("class") or "").split()
+        if self.kind == "series":
+            if tag == "h2" and attrs.get("id") == "binary-packages" and self.series_state == "before":
+                self.series_state = "heading"
+            elif tag == "ul" and self.series_state == "heading":
+                self.series_state = "list"
+            elif tag == "a" and self.series_state == "list":
+                self.start_link(attrs)
+        else:
+            if tag == "table" and "releases" in classes:
+                self.tables += 1
+            elif tag == "td" and self.tables and "link" in classes:
+                self.cells += 1
+            elif tag == "a" and self.cells:
+                self.start_link(attrs)
+
+    def start_link(self, attrs):
+        self.href = attrs.get("href")
+        self.text = ""
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.href is not None:
+            text = " ".join(self.text.split())
+            if text and self.href:
+                print(text + "\t" + self.href)
+            self.href = None
+        elif tag == "ul" and self.series_state == "list":
+            self.series_state = "done"
+        elif tag == "td" and self.cells:
+            self.cells -= 1
+        elif tag == "table" and self.tables:
+            self.tables -= 1
+
+    def handle_data(self, data):
+        if self.href is not None:
+            self.text += data
+
+parser = Links(sys.argv[1])
+parser.feed(sys.stdin.read())
+parser.close()
+' "$1"
+}
+
 # Print the index of the dCache version to install, from the given version numbers.
 # Without --dcache-version, print nothing.
 function index_of_dcache_version {
@@ -589,8 +655,12 @@ if [ "$DCACHE_VERSION" != source ]; then
     HTML=$(curl -s "$PAGE_URL")
 
     # Extract versions and URLs
-    mapfile -t VERSIONS < <(echo "$HTML" | ./htmlq -t 'h2#binary-packages + ul li a')
-    mapfile -t LINKS < <(echo "$HTML" | ./htmlq 'h2#binary-packages + ul li a' --attribute href)
+    VERSIONS=()
+    LINKS=()
+    while IFS=$'\t' read -r text link; do
+        VERSIONS+=("$text")
+        LINKS+=("$link")
+    done < <(html_links series <<< "$HTML")
 
     if [ "${#VERSIONS[@]}" -eq 0 ]; then
         log "Could not find any dCache versions on $PAGE_URL. Exit"
@@ -717,9 +787,15 @@ else
 
     HTML2=$(curl -s "$PAGE2_URL")
 
-    # for now we only support rpm's so a grep takes care of that
-    mapfile -t PACKAGES < <(echo "$HTML2" | ./htmlq -t 'table.releases td.link a' | grep -v '^[[:space:]]*$' |grep rpm)
-    mapfile -t PACKAGELINKS < <(echo "$HTML2" | ./htmlq 'table.releases td.link a' --attribute href | grep -v '^[[:space:]]*$' |grep rpm)
+    # For now we only support rpm's
+    PACKAGES=()
+    PACKAGELINKS=()
+    while IFS=$'\t' read -r text link; do
+        if [[ "$link" == *.rpm ]]; then
+            PACKAGES+=("$text")
+            PACKAGELINKS+=("$link")
+        fi
+    done < <(html_links packages <<< "$HTML2")
 
     if [ "${#PACKAGES[@]}" -eq 0 ]; then
         log "Could not find any dCache rpm on $PAGE2_URL. Exit"
