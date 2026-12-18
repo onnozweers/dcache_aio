@@ -29,6 +29,8 @@
 
 # The script asks which dCache version to install, unless you specify it
 # with --dcache-version (latest, a release series like 12.1, or a version like 12.1.1).
+# It can also build dCache from source: --dcache-version=source builds the master branch,
+# and --dcache-branch builds another branch. This takes a few minutes.
 # With --yes, it doesn't ask whether to create missing directories or to set aside an
 # existing installation. If a question can't be answered (no input), the script exits.
 
@@ -46,7 +48,8 @@ function show_help {
     echo "Do not run this on a production system!"
     echo "It must be run as root."
     echo
-    echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>] [--dcache-version=<version>] [--yes]"
+    echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>]"
+    echo "          [--dcache-version=<version> | --dcache-branch=<branch>] [--yes]"
     echo "  --datadir=DIR   Specify the data directory."
     echo "  --passwd=PASS   Specify the password."
     echo "  --hsmbase=DIR   Optional: set up a fake tape backend in DIR (not same as datadir)."
@@ -55,7 +58,11 @@ function show_help {
     echo "                  Optional: the dCache version to install, without asking:"
     echo "                  'latest', a release series like '12.1' (its latest version),"
     echo "                  or an exact version like '12.1.1'."
+    echo "                  'source' builds the master branch of dCache from source."
     echo "                  Without it, you choose the version from a menu."
+    echo "  --dcache-branch=BRANCH"
+    echo "                  Optional: build this branch of dCache from source, without asking."
+    echo "                  Building takes a few minutes."
     echo "  --yes           Optional: answer yes to the questions whether to create missing"
     echo "                  directories and to set aside an existing installation."
     echo
@@ -211,6 +218,11 @@ function index_of_dcache_version {
     esac
 }
 
+# Check a git branch name, so that it can't be mistaken for an option or a pattern
+function valid_branch_name {
+    [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] && [[ "$1" != *..* ]]
+}
+
 # Print the system-wide configuration for Ada.
 # Ada expands ~, so each user reads their own netrc file.
 # The config file that comes with Ada has a placeholder for tokenfile, that takes
@@ -321,6 +333,10 @@ pg_data="/var/lib/pgsql/${pg_version}/data"
 PG_USER="dcache"
 PG_DB="chimera pinmanager bulk"
 
+# Where to get the source of dCache, and where to build it
+dcache_git_url="https://github.com/dCache/dcache.git"
+dcache_src_dir="/usr/local/src/dcache"
+
 # dCache keeps the PoolManager configuration in Zookeeper
 zookeeper_dir="/var/lib/dcache/zookeeper"
 
@@ -329,6 +345,7 @@ DATADIR=""
 HSMBASE=""
 PASSWD=""
 DCACHE_VERSION=""
+DCACHE_BRANCH=""
 ASSUME_YES=false
 interactive=false
 
@@ -348,6 +365,9 @@ do
         --dcache-version=*)
         DCACHE_VERSION="${arg#*=}"
         ;;
+        --dcache-branch=*)
+        DCACHE_BRANCH="${arg#*=}"
+        ;;
         --yes)
         ASSUME_YES=true
         ;;
@@ -363,9 +383,23 @@ do
     esac
 done
 
-if [ -n "$DCACHE_VERSION" ] && ! [[ "$DCACHE_VERSION" =~ ^(latest|[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
-    echo "Invalid dCache version: '$DCACHE_VERSION'. Use 'latest', a release series like '12.1', or a version like '12.1.1'."
+if [ -n "$DCACHE_VERSION" ] && ! [[ "$DCACHE_VERSION" =~ ^(latest|source|[0-9]+\.[0-9]+(\.[0-9]+)?)$ ]]; then
+    echo "Invalid dCache version: '$DCACHE_VERSION'. Use 'latest', a release series like '12.1', a version like '12.1.1', or 'source'."
     exit 1
+fi
+# A branch means building from source; without a branch, source means master
+if [ -n "$DCACHE_BRANCH" ]; then
+    if [ -n "$DCACHE_VERSION" ] && [ "$DCACHE_VERSION" != source ]; then
+        echo "--dcache-branch builds dCache from source, so it can't be combined with --dcache-version=$DCACHE_VERSION."
+        exit 1
+    fi
+    if ! valid_branch_name "$DCACHE_BRANCH"; then
+        echo "Invalid branch name: '$DCACHE_BRANCH'"
+        exit 1
+    fi
+    DCACHE_VERSION=source
+elif [ "$DCACHE_VERSION" = source ]; then
+    DCACHE_BRANCH=master
 fi
 
 # Most steps need root, so fail early without it
@@ -549,118 +583,199 @@ done
 # shellcheck source=/dev/null
 source /etc/locale.conf
 
-PAGE_URL="https://www.dcache.org/downloads/"
-HTML=$(curl -s "$PAGE_URL")
+# Choose the dCache version: an rpm from dcache.org, or a git branch to build from source
+if [ "$DCACHE_VERSION" != source ]; then
+    PAGE_URL="https://www.dcache.org/downloads/"
+    HTML=$(curl -s "$PAGE_URL")
 
-# Extract versions and URLs
-mapfile -t VERSIONS < <(echo "$HTML" | ./htmlq -t 'h2#binary-packages + ul li a')
-mapfile -t LINKS < <(echo "$HTML" | ./htmlq 'h2#binary-packages + ul li a' --attribute href)
+    # Extract versions and URLs
+    mapfile -t VERSIONS < <(echo "$HTML" | ./htmlq -t 'h2#binary-packages + ul li a')
+    mapfile -t LINKS < <(echo "$HTML" | ./htmlq 'h2#binary-packages + ul li a' --attribute href)
 
-if [ "${#VERSIONS[@]}" -eq 0 ]; then
-    log "Could not find any dCache versions on $PAGE_URL. Exit"
-    exit 1
-fi
-
-if [ -n "$DCACHE_VERSION" ]; then
-    # The menu has release series like 'v12.1.x'
-    series=()
-    for VER in "${VERSIONS[@]}"; do
-        series+=("$(grep -o -E '[0-9]+\.[0-9]+' <<< "$VER" | head -n 1)")
-    done
-    if [ "$DCACHE_VERSION" = latest ]; then
-        INDEX=$(index_of_dcache_version latest "${series[@]}")
-    else
-        INDEX=$(index_of_dcache_version "$(cut -d . -f 1,2 <<< "$DCACHE_VERSION")" "${series[@]}")
-    fi
-    if [ -z "$INDEX" ]; then
-        log "dCache $DCACHE_VERSION not found on $PAGE_URL. Available release series: ${series[*]}. Exit"
+    if [ "${#VERSIONS[@]}" -eq 0 ]; then
+        log "Could not find any dCache versions on $PAGE_URL. Exit"
         exit 1
     fi
-    SELECTED_URL="${PAGE_URL}${LINKS[$INDEX]}"
-    log "Selected: ${VERSIONS[$INDEX]}"
-else
-    log "Select major and minor version:"
-    select VER in "${VERSIONS[@]}"; do
-        if [[ -n "$VER" ]]; then
-            INDEX=$((REPLY - 1))
-            SELECTED_URL="${PAGE_URL}${LINKS[$INDEX]}"
-            log "You selected: $VER"
-            break
+
+    if [ -n "$DCACHE_VERSION" ]; then
+        # The menu has release series like 'v12.1.x'
+        series=()
+        for VER in "${VERSIONS[@]}"; do
+            series+=("$(grep -o -E '[0-9]+\.[0-9]+' <<< "$VER" | head -n 1)")
+        done
+        if [ "$DCACHE_VERSION" = latest ]; then
+            INDEX=$(index_of_dcache_version latest "${series[@]}")
         else
-            log "Invalid selection."
+            INDEX=$(index_of_dcache_version "$(cut -d . -f 1,2 <<< "$DCACHE_VERSION")" "${series[@]}")
         fi
-    done
-    # select stops at the end of the input
-    if [ -z "${SELECTED_URL:-}" ]; then
-        log "No dCache version selected. Exit"
-        exit 1
-    fi
-fi
-
-export COLUMNS=1
-
-PAGE2_URL=$SELECTED_URL
-DCACHE_BASE_URL="https://www.dcache.org"
-
-HTML2=$(curl -s "$PAGE2_URL")
-
-# for now we only support rpm's so a grep takes care of that
-mapfile -t PACKAGES < <(echo "$HTML2" | ./htmlq -t 'table.releases td.link a' | grep -v '^[[:space:]]*$' |grep rpm)
-mapfile -t PACKAGELINKS < <(echo "$HTML2" | ./htmlq 'table.releases td.link a' --attribute href | grep -v '^[[:space:]]*$' |grep rpm)
-
-if [ "${#PACKAGES[@]}" -eq 0 ]; then
-    log "Could not find any dCache rpm on $PAGE2_URL. Exit"
-    exit 1
-fi
-
-if [ -n "$DCACHE_VERSION" ]; then
-    # The packages look like 'dCache 12.1.1 (rpm)'
-    package_versions=()
-    for PACK in "${PACKAGES[@]}"; do
-        package_versions+=("$(grep -o -E '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]()]*' <<< "$PACK" | head -n 1)")
-    done
-    if [[ "$DCACHE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-        INDEX=$(index_of_dcache_version "$DCACHE_VERSION" "${package_versions[@]}")
+        if [ -z "$INDEX" ]; then
+            log "dCache $DCACHE_VERSION not found on $PAGE_URL. Available release series: ${series[*]}. Exit"
+            exit 1
+        fi
+        SELECTED_URL="${PAGE_URL}${LINKS[$INDEX]}"
+        log "Selected: ${VERSIONS[$INDEX]}"
     else
-        INDEX=$(index_of_dcache_version latest "${package_versions[@]}")
+        log "Select major and minor version:"
+        source_choice="Build from source (a git branch, default: master)"
+        select VER in "${VERSIONS[@]}" "$source_choice"; do
+            if [ "$VER" = "$source_choice" ]; then
+                DCACHE_VERSION=source
+                log "You selected: $VER"
+                break
+            elif [[ -n "$VER" ]]; then
+                INDEX=$((REPLY - 1))
+                SELECTED_URL="${PAGE_URL}${LINKS[$INDEX]}"
+                log "You selected: $VER"
+                break
+            else
+                log "Invalid selection."
+            fi
+        done
+        # select stops at the end of the input
+        if [ "$DCACHE_VERSION" != source ] && [ -z "${SELECTED_URL:-}" ]; then
+            log "No dCache version selected. Exit"
+            exit 1
+        fi
+        if [ "$DCACHE_VERSION" = source ]; then
+            while true; do
+                ask "Git branch of dCache to build (default: master): " DCACHE_BRANCH
+                DCACHE_BRANCH="${DCACHE_BRANCH:-master}"
+                valid_branch_name "$DCACHE_BRANCH" && break
+                echo "Invalid branch name: '$DCACHE_BRANCH'"
+                DCACHE_BRANCH=""
+            done
+        fi
     fi
-    if [ -z "$INDEX" ]; then
-        log "dCache $DCACHE_VERSION not found on $PAGE2_URL. Available versions: ${package_versions[*]}. Exit"
+fi
+
+if [ "$DCACHE_VERSION" = source ]; then
+    log "Building dCache from the branch '$DCACHE_BRANCH' of $dcache_git_url"
+    # maven-openjdk21 makes Maven use Java 21; without it, Maven installs another Java version.
+    # rpmbuild (from rpm-build) makes the rpm.
+    dnf install -y git maven maven-openjdk21 java-21-openjdk-devel rpm-build
+
+    git ls-remote --exit-code "$dcache_git_url" "refs/heads/$DCACHE_BRANCH" > /dev/null
+    case $? in
+        0) ;;
+        2)
+            log "Branch '$DCACHE_BRANCH' not found in $dcache_git_url. Exit"
+            exit 1
+            ;;
+        *)
+            log "Could not read the branches of $dcache_git_url. Exit"
+            exit 1
+            ;;
+    esac
+
+    # The source directory belongs to this script: every run resets it to the latest
+    # commit of the branch. Only that commit is downloaded, not the history.
+    if [ -d "$dcache_src_dir/.git" ]; then
+        if [ -n "$(git -C "$dcache_src_dir" status --porcelain --untracked-files=no)" ]; then
+            log "$dcache_src_dir contains changes that are not committed."
+            log "Remove them, or move the directory out of the way. Exit"
+            exit 1
+        fi
+        log "Updating the source in $dcache_src_dir"
+        if ! git -C "$dcache_src_dir" remote set-url origin "$dcache_git_url" ||
+           ! git -C "$dcache_src_dir" fetch --depth 1 origin "+refs/heads/$DCACHE_BRANCH:refs/remotes/origin/$DCACHE_BRANCH" ||
+           ! git -C "$dcache_src_dir" checkout --force -B "$DCACHE_BRANCH" "origin/$DCACHE_BRANCH"; then
+            log "Could not update the source in $dcache_src_dir. Exit"
+            exit 1
+        fi
+    elif [ -e "$dcache_src_dir" ]; then
+        log "$dcache_src_dir exists, but is not a git repository. Move it out of the way. Exit"
+        exit 1
+    else
+        log "Downloading the source to $dcache_src_dir"
+        mkdir -p "$(dirname "$dcache_src_dir")"
+        if ! git clone --depth 1 --branch "$DCACHE_BRANCH" "$dcache_git_url" "$dcache_src_dir"; then
+            log "Could not download the source. Exit"
+            exit 1
+        fi
+    fi
+    log "Commit: $(git -C "$dcache_src_dir" log -1 --format='%h %cd %s' --date=short)"
+
+    # Skip the tests of dCache itself, to save time
+    log "Building dCache. This takes a few minutes."
+    if ! (cd "$dcache_src_dir" && mvn --batch-mode --no-transfer-progress clean package -am -pl packages/fhs -P rpm -DskipTests); then
+        log "Building dCache failed; see the messages above. Exit"
         exit 1
     fi
-    SELECTED_PACKAGE_URL="${DCACHE_BASE_URL}${PACKAGELINKS[$INDEX]}"
-    log "Selected: ${PACKAGES[$INDEX]}"
+    built_rpm_dir="$dcache_src_dir/packages/fhs/target/rpmbuild/RPMS/noarch"
+    mapfile -t built_rpms < <(find "$built_rpm_dir" -name 'dcache-*.rpm' 2> /dev/null)
+    if [ "${#built_rpms[@]}" -ne 1 ]; then
+        log "Expected one dCache rpm in $built_rpm_dir, but found ${#built_rpms[@]}. Exit"
+        exit 1
+    fi
+    dcache_rpm_file="${built_rpms[0]}"
+    log "Built $dcache_rpm_file"
 else
-    log "Select patch version:"
-    select PACK in "${PACKAGES[@]}"; do
-        if [[ -n "$PACK" ]]; then
-            INDEX=$((REPLY - 1))
-            SELECTED_PACKAGE_URL="${DCACHE_BASE_URL}${PACKAGELINKS[$INDEX]}"
-            log "You selected: $PACK"
-            break
+    export COLUMNS=1
+
+    PAGE2_URL=$SELECTED_URL
+    DCACHE_BASE_URL="https://www.dcache.org"
+
+    HTML2=$(curl -s "$PAGE2_URL")
+
+    # for now we only support rpm's so a grep takes care of that
+    mapfile -t PACKAGES < <(echo "$HTML2" | ./htmlq -t 'table.releases td.link a' | grep -v '^[[:space:]]*$' |grep rpm)
+    mapfile -t PACKAGELINKS < <(echo "$HTML2" | ./htmlq 'table.releases td.link a' --attribute href | grep -v '^[[:space:]]*$' |grep rpm)
+
+    if [ "${#PACKAGES[@]}" -eq 0 ]; then
+        log "Could not find any dCache rpm on $PAGE2_URL. Exit"
+        exit 1
+    fi
+
+    if [ -n "$DCACHE_VERSION" ]; then
+        # The packages look like 'dCache 12.1.1 (rpm)'
+        package_versions=()
+        for PACK in "${PACKAGES[@]}"; do
+            package_versions+=("$(grep -o -E '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]()]*' <<< "$PACK" | head -n 1)")
+        done
+        if [[ "$DCACHE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            INDEX=$(index_of_dcache_version "$DCACHE_VERSION" "${package_versions[@]}")
         else
-            log "Invalid selection."
+            INDEX=$(index_of_dcache_version latest "${package_versions[@]}")
         fi
-    done
-    if [ -z "${SELECTED_PACKAGE_URL:-}" ]; then
-        log "No dCache version selected. Exit"
-        exit 1
-    fi
-fi
-dcache_rpm=$SELECTED_PACKAGE_URL
-dcache_basename=$(basename "$dcache_rpm")
-
-# Download RPM if the file does not yet exist
-if [ -f "$dcache_basename" ]; then
-    log "The file $dcache_basename already exists. Skipping download."
-else
-    log "Downloading $dcache_basename..."
-    if curl --fail -s -w "%{http_code}\n" -L "$dcache_rpm" -O  ; then
-        log "Download completed successfully."
+        if [ -z "$INDEX" ]; then
+            log "dCache $DCACHE_VERSION not found on $PAGE2_URL. Available versions: ${package_versions[*]}. Exit"
+            exit 1
+        fi
+        SELECTED_PACKAGE_URL="${DCACHE_BASE_URL}${PACKAGELINKS[$INDEX]}"
+        log "Selected: ${PACKAGES[$INDEX]}"
     else
-        log "Failed to download the file."
-        exit 1
+        log "Select patch version:"
+        select PACK in "${PACKAGES[@]}"; do
+            if [[ -n "$PACK" ]]; then
+                INDEX=$((REPLY - 1))
+                SELECTED_PACKAGE_URL="${DCACHE_BASE_URL}${PACKAGELINKS[$INDEX]}"
+                log "You selected: $PACK"
+                break
+            else
+                log "Invalid selection."
+            fi
+        done
+        if [ -z "${SELECTED_PACKAGE_URL:-}" ]; then
+            log "No dCache version selected. Exit"
+            exit 1
+        fi
     fi
+    dcache_rpm=$SELECTED_PACKAGE_URL
+    dcache_basename=$(basename "$dcache_rpm")
+
+    # Download RPM if the file does not yet exist
+    if [ -f "$dcache_basename" ]; then
+        log "The file $dcache_basename already exists. Skipping download."
+    else
+        log "Downloading $dcache_basename..."
+        if curl --fail -s -w "%{http_code}\n" -L "$dcache_rpm" -O  ; then
+            log "Download completed successfully."
+        else
+            log "Failed to download the file."
+            exit 1
+        fi
+    fi
+    dcache_rpm_file="./${dcache_basename}"
 fi
 
 
@@ -764,13 +879,24 @@ fi
 # An existing dcache.conf could be dangerous. It might point to a production database elsewhere, causing damage!
 backup_file /etc/dcache
 
-# Install the dcache rpm
-dnf install "./${dcache_basename}" -y
+# Install the dcache rpm.
+# dnf install doesn't replace a newer version, so then downgrade. A build from source
+# has the commit in its version, so a newer build can look older than the previous one.
+dcache_rpm_nevra=$(rpm -qp --queryformat '%{NAME}-%{VERSION}-%{RELEASE}' "$dcache_rpm_file")
+dnf install "$dcache_rpm_file" -y
+if ! rpm -q "$dcache_rpm_nevra" > /dev/null; then
+    log "A newer dCache version is installed; downgrading to $dcache_rpm_nevra"
+    dnf downgrade "$dcache_rpm_file" -y
+fi
+if ! rpm -q "$dcache_rpm_nevra" > /dev/null; then
+    log "Could not install $dcache_rpm_nevra; see the messages above. Exit"
+    exit 1
+fi
 # If this dCache version was already installed, dnf didn't touch it,
 # so /etc/dcache is still missing. Reinstall to get the default files back.
 if [ ! -d /etc/dcache ]; then
     log "Reinstalling dCache to restore the default /etc/dcache"
-    dnf reinstall "./${dcache_basename}" -y
+    dnf reinstall "$dcache_rpm_file" -y
 fi
 
 # Reuse the SSH host key of the admin interface, so that ssh clients still recognize this server.
