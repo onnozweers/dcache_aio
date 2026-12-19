@@ -34,8 +34,9 @@
 # With --yes, it doesn't ask whether to create missing directories or to set aside an
 # existing installation. If a question can't be answered (no input), the script exits.
 
-# Tested on AlmaLinux 9.6 and 10, on x86_64.
-# It should also work on 64-bit ARM (aarch64), but that hasn't been tested yet.
+# Supported: AlmaLinux 9 and 10 (and other EL9 and EL10), Debian 13, Ubuntu 24.04 and 26.04,
+# and Raspberry Pi OS 64-bit (based on Debian 13), on x86_64 and on 64-bit ARM (aarch64).
+# Tested on AlmaLinux 9.6 and 10, on x86_64. See README.md for what has been tested.
 # minimal 2 cpu and 2GB memory
 
 # Must be run as root.
@@ -150,7 +151,7 @@ function other_postgres_services {
     {
         systemctl list-units --type=service --state=active,activating --plain --no-legend 'postgresql*'
         systemctl list-unit-files --type=service --state=enabled --no-legend 'postgresql*'
-    } | awk '{print $1}' | grep -v -x -F "${pg_service}.service" | sort -u | paste -s -d " "
+    } | awk '{print $1}' | grep -v -x -F "${pg_own_units[@]/#/-e}" | sort -u | paste -s -d " "
 }
 
 # Ask a question and read the answer into the variable with the given name.
@@ -212,7 +213,8 @@ function index_of {
 #             (like 'v12.1.x' and 'release-12-1/')
 # 'packages': the packages of a release series, in the table 'releases'
 #             (like 'dCache 12.1.1 (rpm)' and '/old/downloads/1.9/repo/12.1/dcache-12.1.1-1.noarch.rpm')
-# This uses the HTML parser of Python, which is always installed on EL9 and EL10, because dnf needs it.
+# This uses the HTML parser of Python. On EL9 and EL10 Python is always installed, because dnf needs it;
+# on Debian and Ubuntu the script installs it first (base_packages).
 function html_links {
     python3 -I -c '
 import sys
@@ -290,10 +292,21 @@ function valid_branch_name {
     [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] && [[ "$1" != *..* ]]
 }
 
-# Install packages with the package manager of the platform
+# Install packages with the package manager of the platform.
+# On Debian, wait for the lock if another apt is running (e.g. unattended upgrades on a new VM),
+# and update the package lists once per run, or after adding a repository (apt_updated=false).
+apt_updated=false
 function install_packages {
     case "$os_family" in
-        el) dnf install -y "$@" ;;
+        el)
+            dnf install -y "$@"
+            ;;
+        deb)
+            if [ "$apt_updated" != true ]; then
+                apt-get -o DPkg::Lock::Timeout=600 update && apt_updated=true
+            fi
+            DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y --no-install-recommends "$@"
+            ;;
     esac
 }
 
@@ -346,6 +359,60 @@ function install_dcache_package_el {
     if [ ! -d /etc/dcache ]; then
         log "Reinstalling dCache to restore the default /etc/dcache"
         dnf reinstall "$file" -y
+    fi
+}
+
+# Install PostgreSQL from postgresql.org (PGDG) on Debian and Ubuntu.
+# Installing the package also creates the cluster <version>/main, with the locale of this script.
+function install_postgresql_deb {
+    local pg_bin="/usr/lib/postgresql/${pg_version}/bin"
+    if [ -x "$pg_bin/postgres" ]; then
+        log "PostgreSQL ${pg_version} is already installed."
+    else
+        # postgresql-common has a script that adds the PGDG repository, with its signing key
+        install_packages postgresql-common
+        if ! /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y; then
+            log "Could not add the repository of postgresql.org. Exit"
+            exit 1
+        fi
+        apt_updated=false
+        install_packages "postgresql-${pg_version}"
+        if [ ! -x "$pg_bin/postgres" ]; then
+            log "Installing PostgreSQL ${pg_version} from postgresql.org failed. Exit"
+            exit 1
+        fi
+    fi
+    if [ -f "$pg_data/PG_VERSION" ]; then
+        log "PostgreSQL data directory $pg_data is already initialized."
+    else
+        pg_createcluster "$pg_version" main
+    fi
+    # A new cluster gets the next free port if there are other clusters, but dCache expects 5432
+    if [ "$(pg_conftool -s "$pg_version" main show port)" != 5432 ]; then
+        log "Setting the port of PostgreSQL ${pg_version} to 5432"
+        pg_conftool "$pg_version" main set port 5432
+    fi
+}
+
+# Install the given dCache deb on Debian and Ubuntu.
+# /etc/dcache has been set aside. dpkg thinks that its files were removed on purpose,
+# and doesn't bring them back, unless we tell it to (--force-confmiss).
+function install_dcache_package_deb {
+    local file="$1"
+    local version
+    local apt_options=(-o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confmiss)
+    version=$(dpkg-deb --field "$file" Version)
+    DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --allow-downgrades "$file"
+    # shellcheck disable=SC2016 # ${Version} is for dpkg-query, not for the shell
+    if [ "$(dpkg-query --show --showformat '${Version}' dcache 2> /dev/null)" != "$version" ]; then
+        log "Could not install dCache $version; see the messages above. Exit"
+        exit 1
+    fi
+    # If this dCache version was already installed, apt didn't touch it,
+    # so /etc/dcache is still missing. Reinstall to get the default files back.
+    if [ ! -d /etc/dcache ]; then
+        log "Reinstalling dCache to restore the default /etc/dcache"
+        DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --reinstall "$file"
     fi
 }
 
@@ -553,25 +620,38 @@ if [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
-# Find out on which platform we're running: EL9 or EL10 (e.g. AlmaLinux)
+# Find out on which platform we're running: EL9 or EL10 (e.g. AlmaLinux), Debian 13
+# (also Raspberry Pi OS, which says it is Debian), or Ubuntu 24.04 or 26.04
 # shellcheck source=/dev/null
 { read -r os_id; read -r os_id_like; read -r os_version; read -r os_name; } < <(
     . /etc/os-release && printf '%s\n' "${ID:-}" "${ID_LIKE:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-}")
-os_version="${os_version%%.*}"
 os_family=""
 case " $os_id $os_id_like " in
     *" rhel "*|*" fedora "*)
-        if [ "$os_version" = 9 ] || [ "$os_version" = 10 ]; then
+        if [ "${os_version%%.*}" = 9 ] || [ "${os_version%%.*}" = 10 ]; then
             os_family=el
-            el_version="$os_version"
+            el_version="${os_version%%.*}"
         fi
+        ;;
+    *)
+        case "$os_id $os_version" in
+            "debian 13"|"ubuntu 24.04"|"ubuntu 26.04")
+                os_family=deb
+                ;;
+        esac
         ;;
 esac
 if [ -z "$os_family" ]; then
-    log "Unsupported OS '${os_name:-$os_id $os_version}'. Only EL9 and EL10 (e.g. AlmaLinux 9 or 10) are supported. Exit"
+    log "Unsupported OS '${os_name:-$os_id $os_version}'."
+    log "Supported are EL9 and EL10 (e.g. AlmaLinux 9 or 10), Debian 13, Ubuntu 24.04 and 26.04,"
+    log "and Raspberry Pi OS 64-bit based on Debian 13. Exit"
     exit 1
 fi
-log "Detected ${os_name} (EL${el_version})"
+log "Detected ${os_name}"
+# On a Raspberry Pi (and some other ARM computers), show the model
+if [ -r /proc/device-tree/model ]; then
+    log "Hardware: $(tr -d '\0' < /proc/device-tree/model)"
+fi
 
 # dCache runs anywhere, because it is Java, but PGDG only has PostgreSQL packages for these two
 arch=$(uname -m)
@@ -584,6 +664,15 @@ case "$arch" in
         exit 1
         ;;
 esac
+# A 32-bit Raspberry Pi OS can run a 64-bit kernel, so check the architecture of the packages too
+if [ "$os_family" = deb ]; then
+    deb_arch=$(dpkg --print-architecture)
+    if [ "$deb_arch" != amd64 ] && [ "$deb_arch" != arm64 ]; then
+        log "Unsupported package architecture '${deb_arch}'. Only amd64 and arm64 are supported."
+        log "On a Raspberry Pi, use the 64-bit Raspberry Pi OS. Exit"
+        exit 1
+    fi
+fi
 
 # dCache, PostgreSQL and Zookeeper together need at least 2 GB of memory.
 # A system with 2 GB shows a bit less, because the kernel keeps some for itself.
@@ -597,8 +686,11 @@ fi
 case "$os_family" in
     el)
         dcache_package_type=rpm
+        base_packages=()
         java_packages=(java-21-openjdk-devel)
         locale_packages=(glibc-locale-source glibc-langpack-en)
+        locale_file=/etc/locale.conf
+        python_packages=(python3)
         # httpd-tools provides htpasswd, nmap-ncat provides nc
         htpasswd_packages=(httpd-tools)
         netcat_packages=(nmap-ncat)
@@ -607,8 +699,32 @@ case "$os_family" in
         build_packages=(git maven maven-openjdk21 java-21-openjdk-devel rpm-build)
         built_package_subdir="packages/fhs/target/rpmbuild/RPMS/noarch"
         pg_service="postgresql-${pg_version}"
+        pg_own_units=("${pg_service}.service")
         pg_data="/var/lib/pgsql/${pg_version}/data"
+        pg_data_example="/var/lib/pgsql/<version>/data"
         pg_hba="$pg_data/pg_hba.conf"
+        ;;
+    deb)
+        dcache_package_type=deb
+        # A minimal system may not have these yet; we need them to read dcache.org
+        base_packages=(curl ca-certificates python3)
+        java_packages=(openjdk-21-jdk-headless)
+        locale_packages=(locales)
+        locale_file=/etc/default/locale
+        python_packages=(python3 python3-venv)
+        # apache2-utils provides htpasswd, netcat-openbsd provides nc
+        htpasswd_packages=(apache2-utils)
+        netcat_packages=(netcat-openbsd)
+        # dpkg-buildpackage (from dpkg-dev) makes the deb; the others are what it needs for dCache.
+        # Java 21 is installed before these, so that Maven doesn't install another Java version.
+        build_packages=(git maven dpkg-dev debhelper quilt fakeroot bash-completion)
+        built_package_subdir="packages/fhs/target"
+        pg_service="postgresql@${pg_version}-main"
+        # postgresql.service only starts the clusters, like ours
+        pg_own_units=("${pg_service}.service" postgresql.service)
+        pg_data="/var/lib/postgresql/${pg_version}/main"
+        pg_data_example="/var/lib/postgresql/<version>/main"
+        pg_hba="/etc/postgresql/${pg_version}/main/pg_hba.conf"
         ;;
 esac
 
@@ -618,7 +734,7 @@ other_postgres=$(other_postgres_services)
 if [ -n "$other_postgres" ]; then
     log "This script needs PostgreSQL ${pg_version}, but found other PostgreSQL services: ${other_postgres}"
     log "If you don't need them, disable them with 'systemctl disable --now <service>' and try again."
-    log "Their databases are kept, for example in /var/lib/pgsql/<version>/data, but this script won't use them. Exit"
+    log "Their databases are kept, for example in ${pg_data_example}, but this script won't use them. Exit"
     exit 1
 fi
 
@@ -752,27 +868,27 @@ fi
 
 
 # Set locales for postgres dbinit
-install_packages "${locale_packages[@]}"
+install_packages "${base_packages[@]}" "${locale_packages[@]}"
 LANG_LOCALE="C.UTF-8"
 LC_ALL_LOCALE="C.UTF-8"
 log "Set correct locales for postgres dbinit"
 
-touch /etc/locale.conf
+touch "$locale_file"
 for setting in "LANG=$LANG_LOCALE" "LC_ALL=$LC_ALL_LOCALE"; do
     var="${setting%%=*}"
     value="${setting#*=}"
-    if grep -q -E "^${var}=\"?${value}\"?$" /etc/locale.conf; then
+    if grep -q -E "^${var}=\"?${value}\"?$" "$locale_file"; then
         log "$var is already set to $value"
     else
-        log "Setting $var to $value in /etc/locale.conf"
-        sed -i "/^${var}=/d" /etc/locale.conf
-        echo "${var}=${value}" >> /etc/locale.conf
+        log "Setting $var to $value in $locale_file"
+        sed -i "/^${var}=/d" "$locale_file"
+        echo "${var}=${value}" >> "$locale_file"
     fi
 done
 
 # Apply the changes
 # shellcheck source=/dev/null
-source /etc/locale.conf
+source "$locale_file"
 
 # Choose the dCache version: an rpm from dcache.org, or a git branch to build from source
 if [ "$DCACHE_VERSION" != source ]; then
@@ -845,6 +961,7 @@ fi
 
 if [ "$DCACHE_VERSION" = source ]; then
     log "Building dCache from the branch '$DCACHE_BRANCH' of $dcache_git_url"
+    install_packages "${java_packages[@]}"
     install_packages "${build_packages[@]}"
 
     git ls-remote --exit-code "$dcache_git_url" "refs/heads/$DCACHE_BRANCH" > /dev/null
@@ -895,7 +1012,7 @@ if [ "$DCACHE_VERSION" = source ]; then
         exit 1
     fi
     built_package_dir="$dcache_src_dir/$built_package_subdir"
-    mapfile -t built_packages < <(find "$built_package_dir" -name "dcache[-_]*.$dcache_package_type" 2> /dev/null)
+    mapfile -t built_packages < <(find "$built_package_dir" -maxdepth 1 -name "dcache[-_]*.$dcache_package_type" 2> /dev/null)
     if [ "${#built_packages[@]}" -ne 1 ]; then
         log "Expected one dCache $dcache_package_type in $built_package_dir, but found ${#built_packages[@]}. Exit"
         exit 1
@@ -978,7 +1095,7 @@ else
 fi
 
 
-# Check if firewalld is running
+# Check if firewalld or ufw is running
 if systemctl is-active --quiet firewalld; then
     log "Firewalld is running, applying firewall rules..."
 
@@ -1002,8 +1119,15 @@ if systemctl is-active --quiet firewalld; then
     firewall-cmd --reload
     log "Firewall rules applied successfully."
 
+elif command -v ufw > /dev/null && ufw status | grep -q '^Status: active'; then
+    log "ufw is active, applying firewall rules..."
+    # Zookeeper, admin service, WebDAV doors, dCacheView and REST API, and the pool
+    for ports in 2181 22224 2880:2881 3880 20000:25000 33115:33145; do
+        ufw allow "${ports}/tcp"
+    done
+    log "Firewall rules applied successfully."
 else
-    log "Firewalld is not running, skipping firewall configuration."
+    log "Neither firewalld nor ufw is active, skipping firewall configuration."
 fi
 
 
@@ -1350,7 +1474,7 @@ client_users=(root)
 if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" > /dev/null 2>&1; then
     client_users+=("$SUDO_USER")
 fi
-install_packages python3
+install_packages "${python_packages[@]}"
 if python3 -m venv "$ada_dir" && "$ada_dir/bin/pip" install --quiet --upgrade dcache-pyclient; then
     ada_installed=true
     ada_command="/usr/bin/ada-cli"
@@ -1376,7 +1500,7 @@ else
     log "Installing Ada failed. Continuing without it."
 fi
 
-# Install Rclone (on EL from EPEL). Like Ada, it's not essential, so we continue if this fails.
+# Install Rclone (on EL from EPEL, on Ubuntu from universe). Like Ada, it's not essential, so we continue if this fails.
 log "Installing Rclone"
 rclone_users=()
 if ! command -v rclone > /dev/null; then
@@ -1385,6 +1509,13 @@ if ! command -v rclone > /dev/null; then
         # and rebuilding the SELinux policy may fail. It also suggests to enable the CRB repository;
         # Rclone doesn't need that either.
         dnf install -y --setopt=install_weak_deps=False epel-release
+    fi
+    # On Ubuntu, Rclone is in the universe component, which may not be enabled
+    if [ "$os_id" = ubuntu ] && ! apt-cache show rclone > /dev/null 2>&1; then
+        log "Enabling the universe component of Ubuntu, for Rclone"
+        install_packages software-properties-common
+        add-apt-repository -y universe
+        apt_updated=false
     fi
     install_packages rclone
 fi

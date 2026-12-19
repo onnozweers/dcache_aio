@@ -55,20 +55,40 @@ With `--yes`, the script doesn't ask whether to create missing directories, or w
 aside an existing installation. If the script needs to ask a question but gets no input (for
 example in an automated run), it exits with an error, instead of waiting or asking again.
 
-Tested on AlmaLinux 9.6 and 10, on x86_64<br>
-Should also work on 64-bit ARM (aarch64), not tested yet<br>
-minimal 2 cpu and 2GB memory; with less memory, the script exits
+## Supported platforms
+
+The script runs on these platforms, on x86_64 (amd64) and on 64-bit ARM (aarch64, arm64):
+
+| Platform | Package | Status |
+|---|---|---|
+| AlmaLinux 9.6 and 10, x86_64 | rpm | tested |
+| AlmaLinux 9 and 10, aarch64; other EL9 and EL10 (e.g. Rocky Linux) | rpm | should work, not tested yet |
+| Debian 13 (trixie) | deb | should work, not tested yet |
+| Ubuntu 24.04 and 26.04 | deb | should work, not tested yet |
+| Raspberry Pi OS 64-bit (based on Debian 13), Raspberry Pi 5 | deb | should work, not tested yet |
+| Raspberry Pi OS 64-bit (based on Debian 13), Raspberry Pi 4 and 400 with 4 GB or more | deb | should work, not tested |
+
+You need at least 2 CPUs and 2 GB of memory. The script exits on other platforms, on 32-bit
+systems (also the 32-bit Raspberry Pi OS), and with less than 2 GB of memory (e.g. Raspberry
+Pi 3 and Zero 2 W). On a Raspberry Pi, a USB SSD or NVMe disk is much faster than an SD card,
+also for `--datadir`.
+
+On Debian, Ubuntu and Raspberry Pi OS, the script adds the repository of postgresql.org with
+its signing key (with the script that comes with `postgresql-common`). On Ubuntu, it enables
+the `universe` component if needed, for Rclone. If `ufw` is active, the script opens the ports
+of dCache in it, like it does in `firewalld`.
 
 dCache needs Java 21. If another Java version is the default, the script makes Java 21 the
-default (with `alternatives`).
+default (with `alternatives` or `update-alternatives`).
 
 The script installs PostgreSQL 19 from postgresql.org. If another PostgreSQL service is
 running or enabled, the script exits, because both would use the same port.
 
 This also happens on a server where an earlier version of this script installed PostgreSQL 18.
-If you disable PostgreSQL 18 (`systemctl disable --now postgresql-18`), its databases stay in
-`/var/lib/pgsql/18/data`, and the script makes a new installation with empty databases in
-PostgreSQL 19. The script doesn't upgrade the old databases.
+If you disable PostgreSQL 18 (`systemctl disable --now postgresql-18`, or on Debian and Ubuntu
+`systemctl disable --now postgresql@18-main`), its databases stay in `/var/lib/pgsql/18/data`
+(on Debian and Ubuntu `/var/lib/postgresql/18/main`), and the script makes a new installation
+with empty databases in PostgreSQL 19. The script doesn't upgrade the old databases.
 
 If there already is a dCache installation, the script lists what it found and asks for
 confirmation. It then sets everything aside and makes a clean, empty installation. Nothing

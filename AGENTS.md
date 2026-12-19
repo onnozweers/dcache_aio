@@ -17,9 +17,16 @@ It is meant for test systems only. Never for production.
 
 ## Target platform
 
-- AlmaLinux 9.6 and 10, minimum 2 CPUs and 2 GB memory.
-- x86_64 (tested) and aarch64 (64-bit ARM, not tested yet). Don't hard-code an
-  architecture: use `$arch` (from `uname -m`), or let dnf choose.
+- EL9 and EL10 (AlmaLinux 9.6 and 10 are tested), Debian 13, Ubuntu 24.04 and
+  26.04, and Raspberry Pi OS 64-bit based on Debian 13. The table in `README.md`
+  shows what has been tested.
+- x86_64 and aarch64 (64-bit ARM). Minimum 2 CPUs and 2 GB memory.
+- Don't hard-code an architecture: use `$arch` (from `uname -m`) or `$deb_arch`,
+  or let the package manager choose.
+- What differs per platform (package names, PostgreSQL paths and service) is
+  set in one `case "$os_family"` block; steps that differ are functions like
+  `install_postgresql_el` and `install_postgresql_deb`. Add new differences
+  there, for both families.
 - The script runs as root and changes system files (`/etc/dcache`,
   `/etc/grid-security`, PostgreSQL config, firewall, locale).
 
