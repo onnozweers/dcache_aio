@@ -34,7 +34,8 @@
 # With --yes, it doesn't ask whether to create missing directories or to set aside an
 # existing installation. If a question can't be answered (no input), the script exits.
 
-# Tested on AlmaLinux 9.6 and 10
+# Tested on AlmaLinux 9.6 and 10, on x86_64.
+# It should also work on 64-bit ARM (aarch64), but that hasn't been tested yet.
 # minimal 2 cpu and 2GB memory
 
 # Must be run as root.
@@ -487,6 +488,18 @@ case "$el_version" in
         ;;
 esac
 
+# dCache runs anywhere, because it is Java, but PGDG only has PostgreSQL packages for these two
+arch=$(uname -m)
+case "$arch" in
+    x86_64|aarch64)
+        log "Detected architecture ${arch}"
+        ;;
+    *)
+        log "Unsupported architecture '${arch}'. Only x86_64 and aarch64 (64-bit ARM) are supported. Exit"
+        exit 1
+        ;;
+esac
+
 # Another PostgreSQL would occupy the port we need, now or after a reboot.
 # Don't stop it ourselves: it may contain data that is still in use.
 other_postgres=$(other_postgres_services)
@@ -894,7 +907,7 @@ fi
 
 # install java and ruby
 log "install java21 and ruby"
-dnf install -y java-21-openjdk-devel.x86_64 ruby
+dnf install -y java-21-openjdk-devel ruby
 
 
 # Install httpd-tools
@@ -914,7 +927,7 @@ pg_setup="/usr/pgsql-${pg_version}/bin/postgresql-${pg_version}-setup"
 if [ -x "$pg_setup" ]; then
     log "PostgreSQL ${pg_version} is already installed."
 else
-    sudo dnf install -y "https://download.postgresql.org/pub/repos/yum/reporpms/EL-${el_version}-x86_64/pgdg-redhat-repo-latest.noarch.rpm"
+    sudo dnf install -y "https://download.postgresql.org/pub/repos/yum/reporpms/EL-${el_version}-${arch}/pgdg-redhat-repo-latest.noarch.rpm"
     # EL10 no longer has dnf modules
     if [ "$el_version" = "9" ]; then
         sudo dnf -qy module disable postgresql

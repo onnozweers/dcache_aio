@@ -18,6 +18,8 @@ It is meant for test systems only. Never for production.
 ## Target platform
 
 - AlmaLinux 9.6 and 10, minimum 2 CPUs and 2 GB memory.
+- x86_64 (tested) and aarch64 (64-bit ARM, not tested yet). Don't hard-code an
+  architecture: use `$arch` (from `uname -m`), or let dnf choose.
 - The script runs as root and changes system files (`/etc/dcache`,
   `/etc/grid-security`, PostgreSQL config, firewall, locale).
 

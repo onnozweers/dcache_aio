@@ -55,7 +55,8 @@ With `--yes`, the script doesn't ask whether to create missing directories, or w
 aside an existing installation. If the script needs to ask a question but gets no input (for
 example in an automated run), it exits with an error, instead of waiting or asking again.
 
-Tested on AlmaLinux 9.6 and 10<br>
+Tested on AlmaLinux 9.6 and 10, on x86_64<br>
+Should also work on 64-bit ARM (aarch64), not tested yet<br>
 minimal 2 cpu and 2GB memory
 
 The script installs PostgreSQL 19 from postgresql.org. If another PostgreSQL service is
