@@ -62,7 +62,8 @@ The script runs on these platforms, on x86_64 (amd64) and on 64-bit ARM (aarch64
 | Platform | Package | Status |
 |---|---|---|
 | AlmaLinux 9.6 and 10, x86_64 | rpm | tested |
-| AlmaLinux 9 and 10, aarch64; other EL9 and EL10 (e.g. Rocky Linux) | rpm | should work, not tested yet |
+| AlmaLinux 10, aarch64 | rpm | tested, with the rpm from dcache.org and built from source |
+| AlmaLinux 9, aarch64; other EL9 and EL10 (e.g. Rocky Linux) | rpm | should work, not tested yet |
 | Debian 13 (trixie), x86_64 | deb | tested, with the deb from dcache.org and built from source |
 | Ubuntu 24.04 and 26.04, x86_64 | deb | tested, with the deb from dcache.org and built from source |
 | Linux Mint 22 and 27 (based on Ubuntu 24.04 and 26.04), x86_64 | deb | tested, with the deb from dcache.org and built from source |
