@@ -13,8 +13,6 @@ It is meant for test systems only. Never for production.
 ## Repository layout
 
 - `dcache_aio.sh`: the entire setup script.
-- `htmlq`: bundled binary used to scrape dcache.org for versions and packages.
-  Do not modify or replace it.
 - `README.md`: user documentation.
 
 ## Target platform
@@ -38,6 +36,9 @@ It is meant for test systems only. Never for production.
 - Use `log` for user-facing progress output.
 - Define functions as `function name {`, matching the existing code.
 - Keep the script a single self-contained file.
+- Don't add binaries or dependencies outside the EL repositories (and EPEL) for
+  the script itself. For example, the download pages of dcache.org are read
+  with the HTML parser of Python, in `html_links`.
 
 ## Behaviour to preserve
 
