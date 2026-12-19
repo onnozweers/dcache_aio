@@ -35,7 +35,8 @@
 # existing installation. If a question can't be answered (no input), the script exits.
 
 # Supported: AlmaLinux 9 and 10 (and other EL9 and EL10), Debian 13, Ubuntu 24.04 and 26.04,
-# and Raspberry Pi OS 64-bit (based on Debian 13), on x86_64 and on 64-bit ARM (aarch64).
+# Linux Mint 22 and 27 (based on Ubuntu 24.04 and 26.04), and Raspberry Pi OS 64-bit
+# (based on Debian 13), on x86_64 and on 64-bit ARM (aarch64).
 # Tested on AlmaLinux 9.6 and 10, on x86_64. See README.md for what has been tested.
 # minimal 2 cpu and 2GB memory
 
@@ -369,9 +370,10 @@ function install_postgresql_deb {
     if [ -x "$pg_bin/postgres" ]; then
         log "PostgreSQL ${pg_version} is already installed."
     else
-        # postgresql-common has a script that adds the PGDG repository, with its signing key
+        # postgresql-common has a script that adds the PGDG repository, with its signing key.
+        # Give it the release name: on Linux Mint, it would use the name of the Mint release.
         install_packages postgresql-common
-        if ! /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y; then
+        if ! /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y "$deb_codename"; then
             log "Could not add the repository of postgresql.org. Exit"
             exit 1
         fi
@@ -621,10 +623,13 @@ if [ "$EUID" -ne 0 ]; then
 fi
 
 # Find out on which platform we're running: EL9 or EL10 (e.g. AlmaLinux), Debian 13
-# (also Raspberry Pi OS, which says it is Debian), or Ubuntu 24.04 or 26.04
+# (also Raspberry Pi OS, which says it is Debian), Ubuntu 24.04 or 26.04, or Linux Mint 22 or 27.
+# deb_codename is the name of the Debian or Ubuntu release (on Linux Mint, of the Ubuntu
+# release it is based on); the repository of postgresql.org uses it.
 # shellcheck source=/dev/null
-{ read -r os_id; read -r os_id_like; read -r os_version; read -r os_name; } < <(
-    . /etc/os-release && printf '%s\n' "${ID:-}" "${ID_LIKE:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-}")
+{ read -r os_id; read -r os_id_like; read -r os_version; read -r os_name; read -r deb_codename; } < <(
+    . /etc/os-release && printf '%s\n' "${ID:-}" "${ID_LIKE:-}" "${VERSION_ID:-}" "${PRETTY_NAME:-}" \
+        "${UBUNTU_CODENAME:-${VERSION_CODENAME:-}}")
 os_family=""
 case " $os_id $os_id_like " in
     *" rhel "*|*" fedora "*)
@@ -635,7 +640,7 @@ case " $os_id $os_id_like " in
         ;;
     *)
         case "$os_id $os_version" in
-            "debian 13"|"ubuntu 24.04"|"ubuntu 26.04")
+            "debian 13"|"ubuntu 24.04"|"ubuntu 26.04"|"linuxmint 22"|"linuxmint 22."*|"linuxmint 27")
                 os_family=deb
                 ;;
         esac
@@ -644,7 +649,7 @@ esac
 if [ -z "$os_family" ]; then
     log "Unsupported OS '${os_name:-$os_id $os_version}'."
     log "Supported are EL9 and EL10 (e.g. AlmaLinux 9 or 10), Debian 13, Ubuntu 24.04 and 26.04,"
-    log "and Raspberry Pi OS 64-bit based on Debian 13. Exit"
+    log "Linux Mint 22 and 27, and Raspberry Pi OS 64-bit based on Debian 13. Exit"
     exit 1
 fi
 log "Detected ${os_name}"

@@ -65,6 +65,7 @@ The script runs on these platforms, on x86_64 (amd64) and on 64-bit ARM (aarch64
 | AlmaLinux 9 and 10, aarch64; other EL9 and EL10 (e.g. Rocky Linux) | rpm | should work, not tested yet |
 | Debian 13 (trixie) | deb | should work, not tested yet |
 | Ubuntu 24.04 and 26.04 | deb | should work, not tested yet |
+| Linux Mint 22 and 27 (based on Ubuntu 24.04 and 26.04) | deb | should work, not tested yet |
 | Raspberry Pi OS 64-bit (based on Debian 13), Raspberry Pi 5 | deb | should work, not tested yet |
 | Raspberry Pi OS 64-bit (based on Debian 13), Raspberry Pi 4 and 400 with 4 GB or more | deb | should work, not tested |
 
@@ -73,7 +74,7 @@ systems (also the 32-bit Raspberry Pi OS), and with less than 2 GB of memory (e.
 Pi 3 and Zero 2 W). On a Raspberry Pi, a USB SSD or NVMe disk is much faster than an SD card,
 also for `--datadir`.
 
-On Debian, Ubuntu and Raspberry Pi OS, the script adds the repository of postgresql.org with
+On Debian, Ubuntu, Linux Mint and Raspberry Pi OS, the script adds the repository of postgresql.org with
 its signing key (with the script that comes with `postgresql-common`). On Ubuntu, it enables
 the `universe` component if needed, for Rclone. If `ufw` is active, the script opens the ports
 of dCache in it, like it does in `firewalld`.
