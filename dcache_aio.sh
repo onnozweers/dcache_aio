@@ -720,9 +720,10 @@ case "$os_family" in
         # apache2-utils provides htpasswd, netcat-openbsd provides nc
         htpasswd_packages=(apache2-utils)
         netcat_packages=(netcat-openbsd)
-        # dpkg-buildpackage (from dpkg-dev) makes the deb; the others are what it needs for dCache.
+        # dpkg-buildpackage (from dpkg-dev) makes the deb. It always needs build-essential, even though
+        # dCache has nothing to compile; the others are what it needs for dCache.
         # Java 21 is installed before these, so that Maven doesn't install another Java version.
-        build_packages=(git maven dpkg-dev debhelper quilt fakeroot bash-completion)
+        build_packages=(git maven dpkg-dev build-essential debhelper quilt fakeroot bash-completion)
         built_package_subdir="packages/fhs/target"
         pg_service="postgresql@${pg_version}-main"
         # postgresql.service only starts the clusters, like ours
