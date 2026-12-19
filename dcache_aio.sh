@@ -691,7 +691,8 @@ fi
 case "$os_family" in
     el)
         dcache_package_type=rpm
-        base_packages=()
+        # A minimal system may not have openssl, which we need for the host certificate.
+        base_packages=(openssl)
         java_packages=(java-21-openjdk-devel)
         locale_packages=(glibc-locale-source glibc-langpack-en)
         locale_file=/etc/locale.conf
@@ -711,8 +712,9 @@ case "$os_family" in
         ;;
     deb)
         dcache_package_type=deb
-        # A minimal system may not have these yet; we need them to read dcache.org
-        base_packages=(curl ca-certificates python3)
+        # A minimal system may not have these yet: curl, certificates and Python to read
+        # dcache.org, openssl for the host certificate.
+        base_packages=(curl ca-certificates openssl python3)
         java_packages=(openjdk-21-jdk-headless)
         locale_packages=(locales)
         locale_file=/etc/default/locale
