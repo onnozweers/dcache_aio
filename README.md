@@ -57,7 +57,10 @@ example in an automated run), it exits with an error, instead of waiting or aski
 
 Tested on AlmaLinux 9.6 and 10, on x86_64<br>
 Should also work on 64-bit ARM (aarch64), not tested yet<br>
-minimal 2 cpu and 2GB memory
+minimal 2 cpu and 2GB memory; with less memory, the script exits
+
+dCache needs Java 21. If another Java version is the default, the script makes Java 21 the
+default (with `alternatives`).
 
 The script installs PostgreSQL 19 from postgresql.org. If another PostgreSQL service is
 running or enabled, the script exits, because both would use the same port.

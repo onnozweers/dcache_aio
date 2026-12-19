@@ -349,6 +349,26 @@ function install_dcache_package_el {
     fi
 }
 
+# dCache needs Java 21; it doesn't work with newer versions yet. If another Java version
+# is the default (for example because another package installed it), make Java 21 the default.
+function use_java_21 {
+    local java21 current
+    java21=$(readlink -f /usr/lib/jvm/java-21-openjdk*/bin/java 2> /dev/null | head -n 1)
+    if [ -z "$java21" ] || [ ! -x "$java21" ]; then
+        log "Java 21 not found in /usr/lib/jvm. Exit"
+        exit 1
+    fi
+    current=$(readlink -f "$(command -v java)" 2> /dev/null)
+    if [ "$current" != "$java21" ]; then
+        log "Making Java 21 the default: $java21"
+        case "$os_family" in
+            el) alternatives --set java "$java21" ;;
+            deb) update-alternatives --set java "$java21" ;;
+        esac
+    fi
+    log "Java: $(java -version 2>&1 | head -n 1)"
+}
+
 # Print the system-wide configuration for Ada.
 # Ada expands ~, so each user reads their own netrc file.
 # The config file that comes with Ada has a placeholder for tokenfile, that takes
@@ -564,6 +584,14 @@ case "$arch" in
         exit 1
         ;;
 esac
+
+# dCache, PostgreSQL and Zookeeper together need at least 2 GB of memory.
+# A system with 2 GB shows a bit less, because the kernel keeps some for itself.
+mem_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+if [ "${mem_kb:-0}" -lt 1500000 ]; then
+    log "This system has $((${mem_kb:-0} / 1024)) MB of memory, but needs at least 2 GB. Exit"
+    exit 1
+fi
 
 # What differs per platform: the dCache package type, package names, and where PostgreSQL lives
 case "$os_family" in
@@ -990,6 +1018,7 @@ fi
 # install java and ruby
 log "install java21 and ruby"
 install_packages "${java_packages[@]}" ruby
+use_java_21
 
 
 # Install htpasswd and nc
