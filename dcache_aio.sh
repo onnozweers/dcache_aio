@@ -26,6 +26,8 @@
 
 # Optionally, you can specify a directory for a fake tape backend
 # (not the same as the data directory). Without it, no tape backend is set up.
+# Both must be absolute paths. dCache runs in its own working directory, so a relative
+# path would point somewhere else.
 # Neither directory may be a system directory or inside one (like /usr, /var, /tmp),
 # except inside /usr/local and /var/tmp. Nor /, /home, /mnt, /opt, /srv etc. themselves.
 
@@ -55,9 +57,10 @@ function show_help {
     echo
     echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>]"
     echo "          [--dcache-version=<version> | --dcache-branch=<branch>] [--yes]"
-    echo "  --datadir=DIR   Specify the data directory."
+    echo "  --datadir=DIR   Specify the data directory (an absolute path)."
     echo "  --passwd=PASS   Specify the password."
-    echo "  --hsmbase=DIR   Optional: set up a fake tape backend in DIR (not same as datadir)."
+    echo "  --hsmbase=DIR   Optional: set up a fake tape backend in DIR (an absolute path,"
+    echo "                  not the same as datadir)."
     echo "                  Without it, no tape backend is set up."
     echo "                  DIR may not be a system directory like /usr, /var or /tmp,"
     echo "                  or inside one (except /usr/local and /var/tmp); this applies to"
@@ -793,7 +796,9 @@ while true; do
     ask "Enter DATADIR (a directory): " DATADIR
     [ -z "$DATADIR" ] && echo "DATADIR cannot be empty." && continue
   fi
-  if is_system_dir "$DATADIR"; then
+  if [[ "$DATADIR" != /* ]]; then
+    echo "'$DATADIR' is not an absolute path. Please give a path that starts with /, e.g. /srv/dcache."
+  elif is_system_dir "$DATADIR"; then
     echo "'$DATADIR' is a system directory, or inside one. Please use another directory, e.g. /srv/dcache."
   elif [ -d "$DATADIR" ]; then
     break
@@ -826,7 +831,9 @@ if [ "$fake_tape" = true ]; then
       ask "Enter HSMBASE (a directory, not the same as DATADIR): " HSMBASE
       [ -z "$HSMBASE" ] && echo "HSMBASE cannot be empty." && continue
     fi
-    if [ "$HSMBASE" == "$DATADIR" ]; then
+    if [[ "$HSMBASE" != /* ]]; then
+      echo "'$HSMBASE' is not an absolute path. Please give a path that starts with /, e.g. /srv/fake-tape."
+    elif [ "$HSMBASE" == "$DATADIR" ]; then
       echo "Directory HSMBASE should not be the same as DATADIR."
     elif is_system_dir "$HSMBASE"; then
       echo "'$HSMBASE' is a system directory, or inside one. Please use another directory, e.g. /srv/fake-tape."
