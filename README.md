@@ -29,6 +29,15 @@ You'll need to specify two values or you will be prompted to give them.
 
 Optionally, you can specify a location for the fake tape backend (`--hsmbase`): files which are set to be transfered to tape by the hsm script will be stored here. If the directory doesn't exist yet, the script offers to create it. Without it, no tape backend is set up. In interactive mode, the script asks whether you want one.
 
+Both must be absolute paths, starting with `/`: dCache runs in its own working directory, so
+a relative path would point to another place than where the script created the directory.
+
+Because the script creates, moves and changes the owner of these directories, it refuses system
+directories: `/`, `/bin`, `/boot`, `/dev`, `/etc`, `/lib` and the like, `/proc`, `/run`, `/sbin`,
+`/sys`, `/tmp`, `/usr` and `/var`, and everything inside them, except inside `/usr/local` and
+`/var/tmp`. `/home`, `/media`, `/mnt`, `/opt`, `/root` and `/srv` themselves are refused too, but
+directories inside them are fine, for example `/srv/dcache`.
+
 The script must be run as root.
 
 Example:
@@ -100,7 +109,9 @@ This applies to:
 - the configuration: `/etc/dcache`, `/etc/grid-security/storage-authzdb` and, if it was
   changed, `/etc/ada.conf`
 - the pool directories in the data directory
-- the files in the fake tape directory, if you use `--hsmbase`
+- the files in the fake tape directory, if you use `--hsmbase`. The script only does this if the
+  directory is owned by user `dcache`, as an earlier run leaves it; otherwise it exits, so that
+  it never moves a directory with other files.
 - the Zookeeper data in `/var/lib/dcache/zookeeper`
 - the PostgreSQL databases `chimera`, `pinmanager` and `bulk`
 

@@ -26,6 +26,10 @@
 
 # Optionally, you can specify a directory for a fake tape backend
 # (not the same as the data directory). Without it, no tape backend is set up.
+# Both must be absolute paths. dCache runs in its own working directory, so a relative
+# path would point somewhere else.
+# Neither directory may be a system directory or inside one (like /usr, /var, /tmp),
+# except inside /usr/local and /var/tmp. Nor /, /home, /mnt, /opt, /srv etc. themselves.
 
 # The script asks which dCache version to install, unless you specify it
 # with --dcache-version (latest, a release series like 12.1, or a version like 12.1.1).
@@ -53,10 +57,14 @@ function show_help {
     echo
     echo "Usage: $0 --datadir=<directory> --passwd=<password> [--hsmbase=<directory>]"
     echo "          [--dcache-version=<version> | --dcache-branch=<branch>] [--yes]"
-    echo "  --datadir=DIR   Specify the data directory."
+    echo "  --datadir=DIR   Specify the data directory (an absolute path)."
     echo "  --passwd=PASS   Specify the password."
-    echo "  --hsmbase=DIR   Optional: set up a fake tape backend in DIR (not same as datadir)."
+    echo "  --hsmbase=DIR   Optional: set up a fake tape backend in DIR (an absolute path,"
+    echo "                  not the same as datadir)."
     echo "                  Without it, no tape backend is set up."
+    echo "                  DIR may not be a system directory like /usr, /var or /tmp,"
+    echo "                  or inside one (except /usr/local and /var/tmp); this applies to"
+    echo "                  --datadir too."
     echo "  --dcache-version=VERSION"
     echo "                  Optional: the dCache version to install, without asking:"
     echo "                  'latest', a release series like '12.1' (its latest version),"
@@ -135,6 +143,29 @@ function backup_databases {
 # Check if a directory contains files (a new file system may contain lost+found)
 function has_files {
     [ -n "$(find "$1" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit 2>/dev/null)" ]
+}
+
+# True if the directory is a system directory, or inside one. The script creates, moves
+# and changes the owner of directories in DATADIR and HSMBASE, so these are not allowed.
+# Symlinks are resolved first, so that e.g. /lib counts as /usr/lib.
+function is_system_dir {
+    local dir
+    local top
+    dir=$(realpath -m -- "$1")
+    case "$dir" in
+        /usr/local/?*|/var/tmp/?*) return 1 ;;
+    esac
+    # These themselves, but a directory inside them is fine
+    for top in / /home /media /mnt /opt /root /srv; do
+        [ "$dir" = "$top" ] && return 0
+    done
+    # These and everything inside them
+    for top in /bin /boot /dev /etc /lib /lib32 /lib64 /libx32 /proc /run /sbin /sys /tmp /usr /var; do
+        case "$dir/" in
+            "$top"/*) return 0 ;;
+        esac
+    done
+    return 1
 }
 
 # Function to check if a PostgreSQL user exists
@@ -765,7 +796,11 @@ while true; do
     ask "Enter DATADIR (a directory): " DATADIR
     [ -z "$DATADIR" ] && echo "DATADIR cannot be empty." && continue
   fi
-  if [ -d "$DATADIR" ]; then
+  if [[ "$DATADIR" != /* ]]; then
+    echo "'$DATADIR' is not an absolute path. Please give a path that starts with /, e.g. /srv/dcache."
+  elif is_system_dir "$DATADIR"; then
+    echo "'$DATADIR' is a system directory, or inside one. Please use another directory, e.g. /srv/dcache."
+  elif [ -d "$DATADIR" ]; then
     break
   elif [ -e "$DATADIR" ]; then
     echo "'$DATADIR' exists but is not a directory."
@@ -796,8 +831,12 @@ if [ "$fake_tape" = true ]; then
       ask "Enter HSMBASE (a directory, not the same as DATADIR): " HSMBASE
       [ -z "$HSMBASE" ] && echo "HSMBASE cannot be empty." && continue
     fi
-    if [ "$HSMBASE" == "$DATADIR" ]; then
+    if [[ "$HSMBASE" != /* ]]; then
+      echo "'$HSMBASE' is not an absolute path. Please give a path that starts with /, e.g. /srv/fake-tape."
+    elif [ "$HSMBASE" == "$DATADIR" ]; then
       echo "Directory HSMBASE should not be the same as DATADIR."
+    elif is_system_dir "$HSMBASE"; then
+      echo "'$HSMBASE' is a system directory, or inside one. Please use another directory, e.g. /srv/fake-tape."
     elif [ -d "$HSMBASE" ]; then
       break
     elif [ -e "$HSMBASE" ]; then
@@ -842,6 +881,12 @@ if [ "$fake_tape" = true ] && has_files "$HSMBASE"; then
     if mountpoint --quiet "$HSMBASE"; then
         log "$HSMBASE contains files, but can't be set aside because it is a mount point."
         log "Please use a directory inside it for --hsmbase. Exit"
+        exit 1
+    fi
+    # An earlier run made HSMBASE owned by dcache. Never set aside another directory with files.
+    if [ "$(stat -L -c %U -- "$HSMBASE")" != dcache ]; then
+        log "$HSMBASE contains files, but is not owned by user dcache, so it's not the fake tape"
+        log "directory of an earlier installation. Please use another directory for --hsmbase. Exit"
         exit 1
     fi
     existing+=("Fake tape files: $HSMBASE")
