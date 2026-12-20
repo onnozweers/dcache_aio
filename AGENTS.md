@@ -67,6 +67,8 @@ It is meant for test systems only. Never for production.
   that address). Don't change one without the other.
 - `--hsmbase` is optional and must differ from the data directory.
 - `--datadir` and `--hsmbase` may not be system directories (`is_system_dir`).
+  A fake tape directory with files is only set aside if it is owned by user
+  `dcache`, as an earlier run leaves it.
 - Missing directories: offer to create them rather than failing.
 
 ## Goal: idempotency

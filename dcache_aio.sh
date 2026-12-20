@@ -876,6 +876,12 @@ if [ "$fake_tape" = true ] && has_files "$HSMBASE"; then
         log "Please use a directory inside it for --hsmbase. Exit"
         exit 1
     fi
+    # An earlier run made HSMBASE owned by dcache. Never set aside another directory with files.
+    if [ "$(stat -L -c %U -- "$HSMBASE")" != dcache ]; then
+        log "$HSMBASE contains files, but is not owned by user dcache, so it's not the fake tape"
+        log "directory of an earlier installation. Please use another directory for --hsmbase. Exit"
+        exit 1
+    fi
     existing+=("Fake tape files: $HSMBASE")
 fi
 [ -e "$zookeeper_dir" ] && existing+=("Zookeeper data:  $zookeeper_dir")

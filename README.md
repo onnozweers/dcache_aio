@@ -106,7 +106,9 @@ This applies to:
 - the configuration: `/etc/dcache`, `/etc/grid-security/storage-authzdb` and, if it was
   changed, `/etc/ada.conf`
 - the pool directories in the data directory
-- the files in the fake tape directory, if you use `--hsmbase`
+- the files in the fake tape directory, if you use `--hsmbase`. The script only does this if the
+  directory is owned by user `dcache`, as an earlier run leaves it; otherwise it exits, so that
+  it never moves a directory with other files.
 - the Zookeeper data in `/var/lib/dcache/zookeeper`
 - the PostgreSQL databases `chimera`, `pinmanager` and `bulk`
 
