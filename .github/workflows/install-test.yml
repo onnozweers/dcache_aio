@@ -6,7 +6,6 @@ on:
   pull_request:
     paths:
       - dcache_aio.sh
-      - htmlq
       - .github/ci/**
       - .github/workflows/install-test.yml
   workflow_dispatch:
