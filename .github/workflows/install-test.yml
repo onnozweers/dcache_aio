@@ -1,4 +1,4 @@
-# Install dCache with dcache_aio.sh in fresh AlmaLinux VMs, and test the installation.
+# Install dCache with dcache_aio.sh in fresh AlmaLinux and Ubuntu VMs, and test the installation.
 # The VMs run with QEMU/KVM on the GitHub runner; see .github/ci/.
 name: Install test
 
@@ -26,13 +26,17 @@ concurrency:
 
 jobs:
   install:
-    name: AlmaLinux ${{ matrix.almalinux }}
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        almalinux: ["9", "10"]
+        include:
+          - { name: AlmaLinux 9, os: almalinux, version: "9" }
+          - { name: AlmaLinux 10, os: almalinux, version: "10" }
+          - { name: Ubuntu 24.04, os: ubuntu, version: "24.04" }
+          - { name: Ubuntu 26.04, os: ubuntu, version: "26.04" }
     env:
       DCACHE_VERSION: ${{ inputs.dcache-version || 'latest' }}
     steps:
@@ -59,8 +63,8 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils
 
-      - name: Start AlmaLinux ${{ matrix.almalinux }}
-        run: .github/ci/start-vm.sh "${{ matrix.almalinux }}" "$VM_DIR"
+      - name: Start ${{ matrix.name }}
+        run: .github/ci/start-vm.sh "${{ matrix.os }}" "${{ matrix.version }}" "$VM_DIR"
 
       - name: Copy the repository to the VM
         run: |

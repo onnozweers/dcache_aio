@@ -1,33 +1,43 @@
 #!/bin/bash
-# Start a fresh AlmaLinux VM with QEMU/KVM, for testing dcache_aio.sh in CI.
+# Start a fresh AlmaLinux or Ubuntu VM with QEMU/KVM, for testing dcache_aio.sh in CI.
 #
-# Usage: start-vm.sh <AlmaLinux major version: 9 or 10> <work directory>
+# Usage: start-vm.sh <almalinux|ubuntu> <version: 9 or 10, or 24.04 or 26.04> <work directory>
 #
-# Downloads the latest official AlmaLinux GenericCloud image, checks it against the
-# published checksum, and boots it with cloud-init. When this script returns, the VM
-# is reachable with: ssh -F <work directory>/ssh_config vm
-# The default user is 'almalinux', with sudo without password.
+# Downloads the latest official cloud image, checks it against the published
+# checksum, and boots it with cloud-init. When this script returns, the VM is
+# reachable with: ssh -F <work directory>/ssh_config vm
+# The user is the default user of the image, with sudo without password.
 
 set -euo pipefail
 
-version="$1"
-workdir="$2"
+os="$1"
+version="$2"
+workdir="$3"
 
-case "$version" in
-    9|10) ;;
-    *) echo "Unsupported AlmaLinux version: $version" >&2; exit 1 ;;
+case "$os $version" in
+    "almalinux 9"|"almalinux 10")
+        base_url="https://repo.almalinux.org/almalinux/${version}/cloud/x86_64/images"
+        image="AlmaLinux-${version}-GenericCloud-latest.x86_64.qcow2"
+        checksums=CHECKSUM
+        vm_user=almalinux
+        ;;
+    "ubuntu 24.04"|"ubuntu 26.04")
+        base_url="https://cloud-images.ubuntu.com/releases/${version}/release"
+        image="ubuntu-${version}-server-cloudimg-amd64.img"
+        checksums=SHA256SUMS
+        vm_user=ubuntu
+        ;;
+    *) echo "Unsupported OS or version: $os $version" >&2; exit 1 ;;
 esac
 
 mkdir -p "$workdir"
 cd "$workdir"
 
-base_url="https://repo.almalinux.org/almalinux/${version}/cloud/x86_64/images"
-image="AlmaLinux-${version}-GenericCloud-latest.x86_64.qcow2"
-
 echo "Downloading $image"
 curl --fail --silent --show-error --location --output "$image" "$base_url/$image"
-curl --fail --silent --show-error --location --output CHECKSUM "$base_url/CHECKSUM"
-grep -E "^[0-9a-f]{64}  ${image}\$" CHECKSUM | sha256sum --check
+curl --fail --silent --show-error --location --output "$checksums" "$base_url/$checksums"
+# AlmaLinux writes "<sum>  <file>", Ubuntu "<sum> *<file>"; sha256sum reads both.
+grep -E "^[0-9a-f]{64} [ *]${image//./\\.}\$" "$checksums" | sha256sum --check
 
 # A disk on top of the image, with room for dCache, its pools and the packages
 qemu-img create -q -f qcow2 -F qcow2 -b "$image" disk.qcow2 30G
@@ -48,7 +58,7 @@ cat > ssh_config <<EOF
 Host vm
     HostName 127.0.0.1
     Port 2222
-    User almalinux
+    User $vm_user
     IdentityFile $workdir/id_ed25519
     StrictHostKeyChecking no
     UserKnownHostsFile /dev/null
@@ -83,4 +93,4 @@ fi
 
 echo "Waiting for cloud-init to finish"
 ssh -F ssh_config vm cloud-init status --wait > /dev/null
-ssh -F ssh_config vm cat /etc/almalinux-release
+ssh -F ssh_config vm grep PRETTY_NAME /etc/os-release
