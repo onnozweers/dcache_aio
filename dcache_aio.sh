@@ -39,9 +39,9 @@
 # With --yes, it doesn't ask whether to create missing directories or to set aside an
 # existing installation. If a question can't be answered (no input), the script exits.
 
-# Supported: AlmaLinux 9 and 10 (and other EL9 and EL10), Debian 13, Ubuntu 24.04 and 26.04,
-# Linux Mint 22 and 27 (based on Ubuntu 24.04 and 26.04), and Raspberry Pi OS 64-bit
-# (based on Debian 13), on x86_64 and on 64-bit ARM (aarch64).
+# Supported: AlmaLinux 9 and 10 (and other EL9 and EL10), Debian 12 and 13, Ubuntu 24.04 and
+# 26.04, Linux Mint 22 and 27 (based on Ubuntu 24.04 and 26.04), and Raspberry Pi OS 64-bit
+# (based on Debian 12 or 13), on x86_64 and on 64-bit ARM (aarch64).
 # Tested on AlmaLinux 9.6 and 10, on x86_64. See README.md for what has been tested.
 # minimal 2 cpu and 2GB memory
 
@@ -521,11 +521,65 @@ function install_dcache_package_deb {
     fi
 }
 
+# Debian 12 has no Java 21, so there we install Eclipse Temurin 21 from Adoptium (Eclipse
+# Foundation). apt only trusts its signing key after we checked its fingerprint.
+adoptium_key_url="https://packages.adoptium.net/artifactory/api/gpg/key/public"
+adoptium_key_fingerprint="3B04D753C9050D9A5D343F39843C48A565F8F04B"
+adoptium_keyring="/etc/apt/keyrings/adoptium.asc"
+adoptium_sources="/etc/apt/sources.list.d/adoptium.sources"
+function add_adoptium_repo {
+    local key
+    local gnupg_home
+    if [ -f "$adoptium_keyring" ] && [ -f "$adoptium_sources" ]; then
+        log "The repository of Adoptium is already configured."
+        return
+    fi
+    log "Adding the repository of Adoptium, for Java 21 (Eclipse Temurin)"
+    install_packages gpg
+    if ! key=$(fetch "$adoptium_key_url"); then
+        log "Could not download the signing key of Adoptium; see the error above. Exit"
+        exit 1
+    fi
+    # Import the download into a temporary GnuPG home (not the keyrings of root), and keep
+    # only the key with the known fingerprint: anything else in the download is left out.
+    gnupg_home=$(mktemp -d)
+    GNUPGHOME="$gnupg_home" gpg --batch --quiet --import <<< "$key" 2> /dev/null
+    if ! GNUPGHOME="$gnupg_home" gpg --batch --list-keys "$adoptium_key_fingerprint" > /dev/null 2>&1; then
+        rm -rf "$gnupg_home"
+        log "The signing key of Adoptium doesn't have the expected fingerprint"
+        log "$adoptium_key_fingerprint. Exit"
+        exit 1
+    fi
+    mkdir -p "$(dirname "$adoptium_keyring")"
+    GNUPGHOME="$gnupg_home" gpg --batch --export --armor "$adoptium_key_fingerprint" > "${adoptium_keyring}.new"
+    rm -rf "$gnupg_home"
+    chmod 644 "${adoptium_keyring}.new"
+    mv -- "${adoptium_keyring}.new" "$adoptium_keyring"
+    cat > "$adoptium_sources" <<EOF2
+Types: deb
+URIs: https://packages.adoptium.net/artifactory/deb
+Suites: ${deb_codename}
+Components: main
+Architectures: ${deb_arch}
+Signed-By: ${adoptium_keyring}
+EOF2
+    apt_updated=false
+}
+
+# Install Java 21 (and the other packages given), from Adoptium if this platform needs that
+function install_java {
+    if [ "$java_from_adoptium" = true ]; then
+        add_adoptium_repo
+    fi
+    install_packages "${java_packages[@]}" "$@"
+}
+
 # dCache needs Java 21; it doesn't work with newer versions yet. If another Java version
 # is the default (for example because another package installed it), make Java 21 the default.
 function use_java_21 {
     local java21 current
-    java21=$(readlink -f /usr/lib/jvm/java-21-openjdk*/bin/java 2> /dev/null | head -n 1)
+    java21=$(readlink -f /usr/lib/jvm/java-21-openjdk*/bin/java /usr/lib/jvm/temurin-21-jdk*/bin/java \
+        2> /dev/null | head -n 1)
     if [ -z "$java21" ] || [ ! -x "$java21" ]; then
         log "Java 21 not found in /usr/lib/jvm. Exit"
         exit 1
@@ -724,7 +778,7 @@ if [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
-# Find out on which platform we're running: EL9 or EL10 (e.g. AlmaLinux), Debian 13
+# Find out on which platform we're running: EL9 or EL10 (e.g. AlmaLinux), Debian 12 or 13
 # (also Raspberry Pi OS, which says it is Debian), Ubuntu 24.04 or 26.04, or Linux Mint 22 or 27.
 # deb_codename is the name of the Debian or Ubuntu release (on Linux Mint, of the Ubuntu
 # release it is based on); the repository of postgresql.org uses it.
@@ -742,7 +796,7 @@ case " $os_id $os_id_like " in
         ;;
     *)
         case "$os_id $os_version" in
-            "debian 13"|"ubuntu 24.04"|"ubuntu 26.04"|"linuxmint 22"|"linuxmint 22."*|"linuxmint 27")
+            "debian 12"|"debian 13"|"ubuntu 24.04"|"ubuntu 26.04"|"linuxmint 22"|"linuxmint 22."*|"linuxmint 27")
                 os_family=deb
                 ;;
         esac
@@ -750,8 +804,8 @@ case " $os_id $os_id_like " in
 esac
 if [ -z "$os_family" ]; then
     log "Unsupported OS '${os_name:-$os_id $os_version}'."
-    log "Supported are EL9 and EL10 (e.g. AlmaLinux 9 or 10), Debian 13, Ubuntu 24.04 and 26.04,"
-    log "Linux Mint 22 and 27, and Raspberry Pi OS 64-bit based on Debian 13. Exit"
+    log "Supported are EL9 and EL10 (e.g. AlmaLinux 9 or 10), Debian 12 and 13, Ubuntu 24.04 and 26.04,"
+    log "Linux Mint 22 and 27, and Raspberry Pi OS 64-bit based on Debian 12 or 13. Exit"
     exit 1
 fi
 log "Detected ${os_name}"
@@ -796,6 +850,7 @@ case "$os_family" in
         # A minimal system may not have openssl, which we need for the host certificate.
         base_packages=(openssl)
         java_packages=(java-21-openjdk-devel)
+        java_from_adoptium=false
         ca_trust_file="/etc/pki/ca-trust/source/anchors/dcache-aio-ca.pem"
         ca_trust_update=(update-ca-trust)
         locale_packages=(glibc-locale-source glibc-langpack-en)
@@ -819,7 +874,14 @@ case "$os_family" in
         # A minimal system may not have these yet: curl, certificates and Python to read
         # dcache.org, openssl for the host certificate.
         base_packages=(curl ca-certificates openssl python3)
-        java_packages=(openjdk-21-jdk-headless)
+        if [ "$deb_codename" = bookworm ]; then
+            # Debian 12 has no Java 21; see add_adoptium_repo
+            java_packages=(temurin-21-jdk)
+            java_from_adoptium=true
+        else
+            java_packages=(openjdk-21-jdk-headless)
+            java_from_adoptium=false
+        fi
         # update-ca-certificates only reads files that end in .crt
         ca_trust_file="/usr/local/share/ca-certificates/dcache-aio-ca.crt"
         ca_trust_update=(update-ca-certificates)
@@ -1098,7 +1160,7 @@ fi
 
 if [ "$DCACHE_VERSION" = source ]; then
     log "Building dCache from the branch '$DCACHE_BRANCH' of $dcache_git_url"
-    install_packages "${java_packages[@]}"
+    install_java
     install_packages "${build_packages[@]}"
 
     git ls-remote --exit-code "$dcache_git_url" "refs/heads/$DCACHE_BRANCH" > /dev/null
@@ -1284,7 +1346,7 @@ fi
 
 # install java and ruby
 log "install java21 and ruby"
-install_packages "${java_packages[@]}" ruby
+install_java ruby
 use_java_21
 
 
