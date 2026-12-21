@@ -168,6 +168,12 @@ function is_system_dir {
     return 1
 }
 
+# Download from dcache.org. curl shows its own error message, and tries again a few times
+# after a temporary error.
+function fetch {
+    curl --silent --show-error --fail --location --retry 3 --connect-timeout 30 "$@"
+}
+
 # Function to check if a PostgreSQL user exists
 function user_exists {
     su - postgres -c "psql -tAc \"SELECT 1 FROM pg_roles WHERE rolname='$1'\"" | grep -q 1
@@ -946,7 +952,10 @@ source "$locale_file"
 # Choose the dCache version: an rpm from dcache.org, or a git branch to build from source
 if [ "$DCACHE_VERSION" != source ]; then
     PAGE_URL="https://www.dcache.org/downloads/"
-    HTML=$(curl -s "$PAGE_URL")
+    if ! HTML=$(fetch "$PAGE_URL"); then
+        log "Could not download $PAGE_URL; see the error above. Exit"
+        exit 1
+    fi
 
     # Extract versions and URLs
     VERSIONS=()
@@ -957,7 +966,7 @@ if [ "$DCACHE_VERSION" != source ]; then
     done < <(html_links series <<< "$HTML")
 
     if [ "${#VERSIONS[@]}" -eq 0 ]; then
-        log "Could not find any dCache versions on $PAGE_URL. Exit"
+        log "Could not find any dCache versions on $PAGE_URL (${#HTML} bytes). Exit"
         exit 1
     fi
 
@@ -1078,7 +1087,10 @@ else
     PAGE2_URL=$SELECTED_URL
     DCACHE_BASE_URL="https://www.dcache.org"
 
-    HTML2=$(curl -s "$PAGE2_URL")
+    if ! HTML2=$(fetch "$PAGE2_URL"); then
+        log "Could not download $PAGE2_URL; see the error above. Exit"
+        exit 1
+    fi
 
     # Only the packages for this platform
     PACKAGES=()
@@ -1091,7 +1103,7 @@ else
     done < <(html_links packages <<< "$HTML2")
 
     if [ "${#PACKAGES[@]}" -eq 0 ]; then
-        log "Could not find any dCache $dcache_package_type on $PAGE2_URL. Exit"
+        log "Could not find any dCache $dcache_package_type on $PAGE2_URL (${#HTML2} bytes). Exit"
         exit 1
     fi
 
@@ -1132,15 +1144,18 @@ else
     dcache_package_url=$SELECTED_PACKAGE_URL
     dcache_basename=$(basename "$dcache_package_url")
 
-    # Download RPM if the file does not yet exist
+    # Download the package if the file does not yet exist. Download to a temporary name,
+    # so that a failed download doesn't leave a broken file that a next run would use.
     if [ -f "$dcache_basename" ]; then
         log "The file $dcache_basename already exists. Skipping download."
     else
         log "Downloading $dcache_basename..."
-        if curl --fail -s -w "%{http_code}\n" -L "$dcache_package_url" -O  ; then
+        if fetch --output "${dcache_basename}.part" "$dcache_package_url" &&
+           mv -- "${dcache_basename}.part" "$dcache_basename"; then
             log "Download completed successfully."
         else
-            log "Failed to download the file."
+            rm -f -- "${dcache_basename}.part"
+            log "Failed to download $dcache_package_url; see the error above. Exit"
             exit 1
         fi
     fi
