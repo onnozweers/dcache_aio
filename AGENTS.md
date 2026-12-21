@@ -17,8 +17,9 @@ It is meant for test systems only. Never for production.
 
 ## Target platform
 
-- EL9 and EL10 (AlmaLinux 9.6 and 10 are tested), Debian 13, Ubuntu 24.04 and
-  26.04, Linux Mint 22 and 27, and Raspberry Pi OS 64-bit based on Debian 13. The table in `README.md`
+- EL9 and EL10 (AlmaLinux 9.6 and 10 are tested), Debian 12 and 13, Ubuntu 24.04
+  and 26.04, Linux Mint 22 and 27, and Raspberry Pi OS 64-bit based on Debian 12
+  or 13. The table in `README.md`
   shows what has been tested.
 - x86_64 and aarch64 (64-bit ARM). Minimum 2 CPUs and 2 GB memory.
 - Don't hard-code an architecture: use `$arch` (from `uname -m`) or `$deb_arch`,
@@ -45,9 +46,12 @@ It is meant for test systems only. Never for production.
 - Use `log` for user-facing progress output.
 - Define functions as `function name {`, matching the existing code.
 - Keep the script a single self-contained file.
-- Don't add binaries or dependencies outside the EL repositories (and EPEL) for
-  the script itself. For example, the download pages of dcache.org are read
-  with the HTML parser of Python, in `html_links`.
+- Don't add binaries or dependencies outside the repositories of the
+  distribution (and EPEL) for the script itself. For example, the download pages
+  of dcache.org are read with the HTML parser of Python, in `html_links`.
+  An external repository is only acceptable if it has a good reputation and there
+  is no alternative, like PGDG for PostgreSQL 19 and Adoptium for Java 21 on
+  Debian 12. Check its signing key (see `add_adoptium_repo`).
 
 ## Behaviour to preserve
 
