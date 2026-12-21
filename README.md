@@ -159,7 +159,8 @@ With a self-signed certificate, Ada needs the option `--no-verify`:
 
 ## Rclone
 
-The script installs [Rclone](https://rclone.org/) from EPEL, unless it is already installed. In
+The script installs [Rclone](https://rclone.org/) from EPEL (on Debian and Ubuntu from the
+distribution), unless it is already installed. In
 `~/.config/rclone/rclone.conf`, it adds a remote called `dcache:`, that uses the WebDAV door
 with the account of the test user. It does this for root, and for the user who started the
 script with `sudo`. Other remotes are kept.
@@ -167,8 +168,9 @@ script with `sudo`. Other remotes are kept.
     rclone copy README.md dcache:/home/tester/rclone-test
     rclone ls dcache:/home/tester
 
-For this remote, Rclone doesn't check the host certificate
-(`override.no_check_certificate = true`). Don't do this in production.
+Rclone checks the host certificate, because the system trusts the CA that signed it (see
+[Host certificate](#host-certificate)). If you use your own self-signed certificate, add it to
+the certificates that the system trusts, or Rclone refuses it.
 
 ## dCacheView
 

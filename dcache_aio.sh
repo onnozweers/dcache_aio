@@ -628,11 +628,10 @@ function update_rclone_config {
             return 1
         fi
     fi
-    # The certificate is self-signed, or not valid for localhost, so don't check it for this remote.
+    # Rclone checks the host certificate: the system trusts the CA that signed it (make_host_cert).
     # Only errors are of interest; they go to stderr.
     rclone_as_user "$user" "$home" "$rclone_conf" config create dcache webdav \
         "url=$url" vendor=other user=tester "pass=$PASSWD" \
-        override.no_check_certificate=true \
         --obscure --non-interactive > /dev/null
     # Check the result: some Rclone versions exit with 0, even if they couldn't save the configuration.
     if ! rclone_as_user "$user" "$home" "$rclone_conf" config show dcache 2> /dev/null | grep -q -x -F "url = $url"; then
