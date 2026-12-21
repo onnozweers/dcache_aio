@@ -15,7 +15,7 @@ Features:
 - Installs PostgreSQL and dCache.
 - Configures PostgreSQL for dCache.
 - Sets up firewall rules.
-- Generates a self-signed host certificate, unless `/etc/grid-security/hostcert.pem` and `hostkey.pem` already exist; an existing pair is reused.
+- Generates a host certificate, unless `/etc/grid-security/hostcert.pem` and `hostkey.pem` already exist; an existing pair is reused (see [Host certificate](#host-certificate)).
 - Sets up a webdav door with https
 - Sets up a frontend/api door with https
 - Installs [Ada](https://github.com/sara-nl/dcache-pyclient), a command line client for the dCache API
@@ -108,6 +108,8 @@ This applies to:
 
 - the configuration: `/etc/dcache`, `/etc/grid-security/storage-authzdb` and, if it was
   changed, `/etc/ada.conf`
+- the host certificate and key, if an earlier version of this script made them (see
+  [Host certificate](#host-certificate))
 - the pool directories in the data directory
 - the files in the fake tape directory, if you use `--hsmbase`. The script only does this if the
   directory is owned by user `dcache`, as an earlier run leaves it; otherwise it exits, so that
@@ -121,6 +123,22 @@ or fake tape directory than before, the old directory stays where it is.
 
 The new installation reuses the SSH host key of the admin interface, so ssh clients still
 recognize the server.
+
+## Host certificate
+
+The script makes a host certificate for `localhost`, `127.0.0.1` and the host names of the
+server (`hostname -f` and `hostname -s`). It is signed by a CA that the script makes only for
+this: the private key of that CA is deleted right away, so it can't sign anything else. The
+script adds this CA to the certificates that the system trusts
+(`/etc/pki/ca-trust/source/anchors/dcache-aio-ca.pem` on EL,
+`/usr/local/share/ca-certificates/dcache-aio-ca.crt` on Debian and Ubuntu). So clients on the
+server itself that use these certificates, like Rclone and curl, accept the certificate. Ada
+uses its own list of certificates, so it still needs `--no-verify`. Other computers and
+browsers don't know this CA.
+
+If `/etc/grid-security/hostcert.pem` and `hostkey.pem` already exist, they are reused. A
+self-signed certificate without a Subject Alternative Name (SAN), made by an earlier version
+of this script, is set aside and replaced: most clients refuse such a certificate.
 
 ## Ada
 
@@ -141,7 +159,8 @@ With a self-signed certificate, Ada needs the option `--no-verify`:
 
 ## Rclone
 
-The script installs [Rclone](https://rclone.org/) from EPEL, unless it is already installed. In
+The script installs [Rclone](https://rclone.org/) from EPEL (on Debian and Ubuntu from the
+distribution), unless it is already installed. In
 `~/.config/rclone/rclone.conf`, it adds a remote called `dcache:`, that uses the WebDAV door
 with the account of the test user. It does this for root, and for the user who started the
 script with `sudo`. Other remotes are kept.
@@ -149,8 +168,9 @@ script with `sudo`. Other remotes are kept.
     rclone copy README.md dcache:/home/tester/rclone-test
     rclone ls dcache:/home/tester
 
-For this remote, Rclone doesn't check the host certificate
-(`override.no_check_certificate = true`). Don't do this in production.
+Rclone checks the host certificate, because the system trusts the CA that signed it (see
+[Host certificate](#host-certificate)). If you use your own self-signed certificate, add it to
+the certificates that the system trusts, or Rclone refuses it.
 
 ## dCacheView
 
