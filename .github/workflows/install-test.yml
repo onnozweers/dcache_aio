@@ -51,7 +51,23 @@ jobs:
           fi
           echo "VM_DIR=$RUNNER_TEMP/vm" >> "$GITHUB_ENV"
 
+      # dcache.org doesn't accept connections from some GitHub runners. Without it there is
+      # nothing to install, so skip the test with a warning instead of failing.
+      - name: Check that dcache.org is reachable
+        id: dcache-org
+        run: |
+          for ((i = 1; i <= 3; i++)); do
+            if curl -sS -o /dev/null --fail --connect-timeout 15 https://www.dcache.org/downloads/; then
+              echo "reachable=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::warning title=Install test skipped::dcache.org is not reachable from this runner, so dCache was not installed and tested on ${{ matrix.name }}."
+          echo "reachable=false" >> "$GITHUB_OUTPUT"
+
       - name: Enable KVM
+        if: steps.dcache-org.outputs.reachable == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
             sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -59,18 +75,22 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Install QEMU
+        if: steps.dcache-org.outputs.reachable == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils
 
       - name: Start ${{ matrix.name }}
+        if: steps.dcache-org.outputs.reachable == 'true'
         run: .github/ci/start-vm.sh "${{ matrix.os }}" "${{ matrix.version }}" "$VM_DIR"
 
       - name: Copy the repository to the VM
+        if: steps.dcache-org.outputs.reachable == 'true'
         run: |
           git archive HEAD | ssh -F "$VM_DIR/ssh_config" vm 'mkdir -p dcache_aio && tar -x -C dcache_aio'
 
       - name: Run dcache_aio.sh
+        if: steps.dcache-org.outputs.reachable == 'true'
         run: |
           # A new password for each run. It's only used in the VM, but keep it out of the log anyway.
           passwd=$(openssl rand -hex 12)
@@ -81,6 +101,7 @@ jobs:
              --passwd=$passwd --dcache-version=$DCACHE_VERSION --yes" < /dev/null
 
       - name: Test the installation
+        if: steps.dcache-org.outputs.reachable == 'true'
         run: |
           ssh -F "$VM_DIR/ssh_config" vm \
             "cd dcache_aio && .github/ci/test-installation.sh $DCACHE_PASSWD /srv/fake-tape" < /dev/null
