@@ -73,12 +73,13 @@ The script runs on these platforms, on x86_64 (amd64) and on 64-bit ARM (aarch64
 | AlmaLinux 9.6 and 10, x86_64 | rpm | tested |
 | AlmaLinux 10, aarch64 | rpm | tested, with the rpm from dcache.org and built from source |
 | AlmaLinux 9, aarch64; other EL9 and EL10 (e.g. Rocky Linux) | rpm | should work, not tested yet |
-| Debian 12 (bookworm), and Raspberry Pi OS 64-bit based on it | deb | should work, not tested yet |
+| Debian 12 (bookworm), x86_64 | deb | tested, with the deb from dcache.org and built from source |
 | Debian 13 (trixie), x86_64 | deb | tested, with the deb from dcache.org and built from source |
 | Ubuntu 24.04 and 26.04, x86_64 | deb | tested, with the deb from dcache.org and built from source |
 | Linux Mint 22 and 27 (based on Ubuntu 24.04 and 26.04), x86_64 | deb | tested, with the deb from dcache.org and built from source |
 | Raspberry Pi OS 64-bit (based on Debian 13), Raspberry Pi 5 | deb | tested, with the deb from dcache.org and built from source (on a Pi 5 with 1 GB, with the memory check disabled, and 4 GB extra swap for the build) |
 | Raspberry Pi OS 64-bit (based on Debian 13), Raspberry Pi 4 and 400 with 4 GB or more | deb | should work, not tested |
+| Raspberry Pi OS 64-bit (based on Debian 12) | deb | should work, not tested yet |
 
 You need at least 2 CPUs and 2 GB of memory. The script exits on other platforms, on 32-bit
 systems (also the 32-bit Raspberry Pi OS), and with less than 2 GB of memory (e.g. Raspberry
