@@ -59,7 +59,10 @@ It is meant for test systems only. Never for production.
   files) is set aside, never deleted. Use `backup_file` and `backup_databases`:
   they give all backups of one run the same suffix (`_old_<date>_<time>`).
 - Before that, list everything that will be set aside and ask for confirmation.
-- An existing `/etc/grid-security/hostcert.pem` and `hostkey.pem` are reused.
+- An existing `/etc/grid-security/hostcert.pem` and `hostkey.pem` are reused,
+  except a self-signed one without a SAN from an earlier version of this script
+  (`is_old_own_host_cert`). A new one is signed by a throwaway CA whose private
+  key is deleted; the system trusts that CA (`make_host_cert`).
 - The SSH host key of the admin interface is reused from the previous installation.
 - Interactive mode: missing `--datadir` or `--passwd` are prompted for, the
   password is not echoed, and the user is asked whether they want a fake tape

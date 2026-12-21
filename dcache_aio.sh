@@ -3,9 +3,10 @@
 # dCache AIO (dCache all-in-one)
 #
 # A script that sets up a nice simple dCache all-in-one server.
-# It creates a self-signed host certificate, but does not use that
-# (it's only needed to start the service). If /etc/grid-security already
-# contains hostcert.pem and hostkey.pem, those are reused instead.
+# It creates a host certificate for the names of this host, signed by a throwaway CA
+# that the system trusts, so that clients on this host accept it. If /etc/grid-security
+# already contains hostcert.pem and hostkey.pem, those are reused instead, unless they
+# were made by an earlier version of this script (without a SAN).
 #
 # If there already is a dCache installation, the script shows what it found
 # and asks for confirmation. It then sets aside the configuration, pools,
@@ -172,6 +173,71 @@ function is_system_dir {
 # after a temporary error.
 function fetch {
     curl --silent --show-error --fail --location --retry 3 --connect-timeout 30 "$@"
+}
+
+# The host certificate that this script makes. Earlier versions made a self-signed certificate
+# without a Subject Alternative Name (SAN), which most clients (e.g. Rclone) don't accept.
+host_cert="/etc/grid-security/hostcert.pem"
+host_key="/etc/grid-security/hostkey.pem"
+host_cert_subject="/C=NL/ST=Amsterdam/O=SURF/OU=ODS/CN=localhost"
+host_cert_subject_rfc2253="CN=localhost,OU=ODS,O=SURF,ST=Amsterdam,C=NL"
+
+# True if the certificate was made by an earlier version of this script: self-signed, with our
+# subject, and without a SAN. Without openssl, it can't be: then this script never ran here.
+function is_old_own_host_cert {
+    local cert="$1"
+    [ -s "$cert" ] && command -v openssl > /dev/null || return 1
+    [ "$(openssl x509 -in "$cert" -noout -subject -nameopt RFC2253 2> /dev/null)" = "subject=$host_cert_subject_rfc2253" ] &&
+    [ "$(openssl x509 -in "$cert" -noout -issuer -nameopt RFC2253 2> /dev/null)" = "issuer=$host_cert_subject_rfc2253" ] &&
+    ! openssl x509 -in "$cert" -noout -text 2> /dev/null | grep -q 'X509v3 Subject Alternative Name'
+}
+
+# Make a host certificate for the names of this host, signed by a CA that exists only for this:
+# its private key is deleted right away, so it can't sign anything else. The system trusts the
+# CA, so that clients on this host that use it (Rclone, curl) accept the host certificate.
+function make_host_cert {
+    local tmp
+    local name
+    local names=(localhost)
+    local san
+    for name in "$(hostname -f 2> /dev/null)" "$(hostname -s 2> /dev/null)" "$(hostname 2> /dev/null)"; do
+        if [[ "$name" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && [[ " ${names[*]} " != *" $name "* ]]; then
+            names+=("$name")
+        fi
+    done
+    san="$(printf 'DNS:%s,' "${names[@]}")IP:127.0.0.1"
+    log "Making a host certificate for: ${names[*]} 127.0.0.1"
+    tmp=$(mktemp -d)
+    printf '%s\n' "subjectAltName = $san" \
+        "basicConstraints = critical, CA:FALSE" \
+        "keyUsage = critical, digitalSignature, keyEncipherment" \
+        "extendedKeyUsage = serverAuth, clientAuth" > "$tmp/host.ext"
+    if ! { openssl req -x509 -new -newkey rsa:2048 -nodes -days 1000 \
+               -subj "/O=dcache_aio/CN=Throwaway CA of dcache_aio on ${names[1]:-localhost}" \
+               -addext "basicConstraints = critical, CA:TRUE, pathlen:0" \
+               -addext "keyUsage = critical, keyCertSign, cRLSign" \
+               -keyout "$tmp/ca.key" -out "$tmp/ca.pem" &&
+           openssl req -new -newkey rsa:2048 -nodes -subj "$host_cert_subject" \
+               -keyout "$tmp/host.key" -out "$tmp/host.csr" &&
+           openssl x509 -req -in "$tmp/host.csr" -CA "$tmp/ca.pem" -CAkey "$tmp/ca.key" \
+               -set_serial "0x$(openssl rand -hex 16)" -days 1000 -extfile "$tmp/host.ext" \
+               -out "$tmp/host.pem"; } 2> "$tmp/errors"; then
+        cat "$tmp/errors" >&2
+        rm -rf "$tmp"
+        log "Could not make a host certificate; see the errors above. Exit"
+        exit 1
+    fi
+    install -m 644 "$tmp/host.pem" "$host_cert"
+    install -m 600 "$tmp/host.key" "$host_key"
+    mkdir -p "$(dirname "$ca_trust_file")"
+    install -m 644 "$tmp/ca.pem" "$ca_trust_file"
+    # This deletes the private key of the CA
+    rm -rf "$tmp"
+    log "Adding its CA to the certificates that this system trusts: $ca_trust_file"
+    if ! "${ca_trust_update[@]}" > /dev/null; then
+        log "Could not update the certificates that this system trusts. Exit"
+        exit 1
+    fi
 }
 
 # Function to check if a PostgreSQL user exists
@@ -616,11 +682,10 @@ function update_rclone_config {
             return 1
         fi
     fi
-    # The certificate is self-signed, or not valid for localhost, so don't check it for this remote.
+    # Rclone checks the host certificate: the system trusts the CA that signed it (make_host_cert).
     # Only errors are of interest; they go to stderr.
     rclone_as_user "$user" "$home" "$rclone_conf" config create dcache webdav \
         "url=$url" vendor=other user=tester "pass=$PASSWD" \
-        override.no_check_certificate=true \
         --obscure --non-interactive > /dev/null
     # Check the result: some Rclone versions exit with 0, even if they couldn't save the configuration.
     if ! rclone_as_user "$user" "$home" "$rclone_conf" config show dcache 2> /dev/null | grep -q -x -F "url = $url"; then
@@ -786,6 +851,8 @@ case "$os_family" in
         base_packages=(openssl)
         java_packages=(java-21-openjdk-devel)
         java_from_adoptium=false
+        ca_trust_file="/etc/pki/ca-trust/source/anchors/dcache-aio-ca.pem"
+        ca_trust_update=(update-ca-trust)
         locale_packages=(glibc-locale-source glibc-langpack-en)
         locale_file=/etc/locale.conf
         python_packages=(python3)
@@ -815,6 +882,9 @@ case "$os_family" in
             java_packages=(openjdk-21-jdk-headless)
             java_from_adoptium=false
         fi
+        # update-ca-certificates only reads files that end in .crt
+        ca_trust_file="/usr/local/share/ca-certificates/dcache-aio-ca.crt"
+        ca_trust_update=(update-ca-certificates)
         locale_packages=(locales)
         locale_file=/etc/default/locale
         python_packages=(python3 python3-venv)
@@ -942,6 +1012,11 @@ for path in /etc/dcache /etc/grid-security/storage-authzdb; do
     [ -e "$path" ] && existing+=("Configuration:   $path")
 done
 has_other_ada_config && existing+=("Configuration:   $ada_conf")
+replace_old_host_cert=false
+if is_old_own_host_cert "$host_cert"; then
+    replace_old_host_cert=true
+    existing+=("Certificate:     $host_cert and $host_key (without a SAN, from an earlier version of this script)")
+fi
 for path in "${DATADIR%/}/pool-1" "${DATADIR%/}/tapepool-1"; do
     [ -e "$path" ] && existing+=("Pool directory:  $path")
 done
@@ -1440,22 +1515,22 @@ touch /etc/dcache/ban.conf
 
 
 mkdir -p /etc/grid-security/certificates
-if [ -s /etc/grid-security/hostcert.pem ] && [ -s /etc/grid-security/hostkey.pem ]; then
+if [ "$replace_old_host_cert" = true ]; then
+    log "Replacing the host certificate of an earlier version of this script, because it has no SAN."
+    backup_file "$host_cert"
+    backup_file "$host_key"
+    make_host_cert
+elif [ -s "$host_cert" ] && [ -s "$host_key" ]; then
     log "Existing host certificate and key found; reusing them."
 else
-    log "Generating self-signed host certificate..."
     # If only one of the two exists, keep a backup of it.
-    backup_file /etc/grid-security/hostcert.pem
-    backup_file /etc/grid-security/hostkey.pem
-    (umask 077; openssl genrsa -out /etc/grid-security/hostkey.pem 2048)
-    openssl req -x509 -days 1000 -new \
-                -subj "/C=NL/ST=Amsterdam/O=SURF/OU=ODS/CN=localhost" \
-                -key /etc/grid-security/hostkey.pem \
-                -out /etc/grid-security/hostcert.pem
+    backup_file "$host_cert"
+    backup_file "$host_key"
+    make_host_cert
 fi
-# dCache runs as user dcache (created by the RPM), so give group dcache read access.
-chown root:dcache /etc/grid-security/hostkey.pem
-chmod 640 /etc/grid-security/hostkey.pem
+# dCache runs as user dcache (created by the package), so give group dcache read access.
+chown root:dcache "$host_key"
+chmod 640 "$host_key"
 
 log "  /etc/grid-security/storage-authzdb"
 backup_file /etc/grid-security/storage-authzdb
