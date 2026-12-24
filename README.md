@@ -20,6 +20,7 @@ Features:
 - Sets up a frontend/api door with https
 - Installs [Ada](https://github.com/sara-nl/dcache-pyclient), a command line client for the dCache API
 - Installs [Rclone](https://rclone.org/), with a remote called `dcache:`
+- Tests the installation with the integration tests of Ada (see [Testing](#testing))
 - Supports interactive mode for input if parameters aren't provided.
 
 You'll need to specify two values or you will be prompted to give them.
@@ -199,7 +200,24 @@ that the clients trust.
 
 ## Testing
 
-After an installation, you can test it with `.github/ci/test-installation.sh`. Run it on the
+At the end of the installation, the script runs the
+[integration tests of Ada](https://github.com/sara-nl/dcache-pyclient/tree/main/tests/integration)
+against the new dCache, as user `tester`. They test dozens of functions, such as creating,
+moving and deleting files and directories, labels, extended attributes, checksums, staging, and
+uploads and downloads. This takes a few minutes. The result is shown at the end of the output.
+If tests fail, the script shows a warning, but its exit code is still 0.
+
+The script downloads the tests from GitHub, for the version of Ada that it installed, and installs
+`pytest` in `/opt/dcache-pyclient`. The tests use the directory `/home/tester/ada-integration-test`
+in dCache, which is removed afterwards. The tests that obtain macaroons are skipped, because they
+restrict these to the public IP address of the server, which doesn't work through `localhost`.
+There are no quotas in a new installation, so the tests for quotas that are set are skipped too.
+
+The tests don't run if Ada or Rclone could not be installed, if the password contains white space,
+or if the server doesn't trust its own host certificate (for example your own self-signed
+certificate).
+
+You can also test an installation later with `.github/ci/test-installation.sh`. Run it on the
 server, as the user who ran `dcache_aio.sh` with `sudo`:
 
     .github/ci/test-installation.sh <password> [<fake tape directory>]

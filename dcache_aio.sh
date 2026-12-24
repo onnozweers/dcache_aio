@@ -17,6 +17,8 @@
 # and configures it with the account of the test user, for root and for the user
 # who started the script with sudo. It does the same for Rclone, with a remote called 'dcache:'.
 #
+# At the end, it tests dCache with the integration tests of Ada, and shows the result.
+#
 # The script installs its own PostgreSQL version. It exits if another
 # PostgreSQL service is running or enabled.
 
@@ -85,6 +87,7 @@ function show_help {
     echo
     echo "It also installs Ada, a command line client for the dCache API,"
     echo "and Rclone, with a remote called 'dcache:'."
+    echo "At the end, it tests dCache with the integration tests of Ada. This takes a few minutes."
     echo "An existing dCache installation is set aside as a backup, after confirmation."
     echo "The script exits if another PostgreSQL version is running or enabled."
     echo
@@ -694,7 +697,121 @@ function update_rclone_config {
     fi
 }
 
+# Run the integration tests of Ada (the version we installed) against this dCache, as user tester.
+# They test dozens of functions of dCache: namespace, labels, checksums, staging, transfers etc.
+# Returns 0 if the tests passed, 1 if they failed, and 2 if they could not run.
+function test_with_ada {
+    local tmp
+    local result
+    tmp=$(mktemp -d)
+    run_ada_tests "$tmp"
+    result=$?
+    # This directory contains the password and a macaroon
+    rm -rf "$tmp"
+    return "$result"
+}
+
+# The work of test_with_ada, in the given temporary directory
+function run_ada_tests {
+    local tmp="$1"
+    local webdav="https://localhost:2880"
+    local home="/home/tester"
+    local test_name="ada-integration-test"
+    local test_dir="$home/$test_name"
+    local version
+    local ready=false
+    local result
+    local i
+    # Ada and Rclone get the certificates that the system trusts from SSL_CERT_FILE; Ada has its own
+    # list otherwise. The tests find ada-cli in PATH. With another HOME, they don't use the
+    # configuration of root, and don't log their macaroons there.
+    local test_env=(env "HOME=$tmp" "SSL_CERT_FILE=$ca_bundle" "PATH=$ada_dir/bin:$PATH")
+
+    if ! command -v rclone > /dev/null; then
+        log "The tests need Rclone, which is not installed."
+        return 2
+    fi
+    if [[ "$PASSWD" =~ [[:space:]] ]]; then
+        log "The password contains white space, so Ada can't use it."
+        return 2
+    fi
+    # This can fail if an existing host certificate is reused
+    if ! curl --silent --show-error --output /dev/null --cacert "$ca_bundle" "$webdav/"; then
+        log "This system doesn't trust the host certificate for 'localhost', or the WebDAV door doesn't answer."
+        return 2
+    fi
+
+    # The Python package doesn't contain the tests, so get them from the source of the same version
+    version=$("$ada_dir/bin/python" -c 'from importlib.metadata import version; print(version("dcache-pyclient"))') || return 2
+    log "Downloading the tests of Ada $version"
+    mkdir "$tmp/src"
+    if ! fetch --output "$tmp/src.tar.gz" "$ada_git_url/archive/refs/tags/v${version}.tar.gz" ||
+       ! tar -xzf "$tmp/src.tar.gz" -C "$tmp/src" --strip-components=1 --no-same-owner; then
+        log "Could not download the tests."
+        return 2
+    fi
+    # The same major version as the test dependencies of Ada
+    if ! "$ada_dir/bin/pip" install --quiet 'pytest>=8.4.2,<9'; then
+        log "Could not install pytest."
+        return 2
+    fi
+
+    log "Preparing $test_dir in dCache"
+    chimera mkdir "$test_dir"
+    chimera chown 1000:1000 "$test_dir"
+
+    echo "machine localhost login tester password $PASSWD" > "$tmp/netrc"
+    chmod 600 "$tmp/netrc"
+    # Without 'netrcfile', the tests that obtain macaroons are skipped. They restrict these to the
+    # public IP address of this system, so they can't use them through localhost.
+    cat > "$tmp/env.json" <<EOF
+{
+    "user": "tester",
+    "api": "https://localhost:3880/api/v1",
+    "webdav": "$webdav",
+    "homedir": "$home",
+    "testdir": "$test_name",
+    "tokenfile": "$tmp/tokenfile.conf"
+}
+EOF
+
+    # The frontend collects information about the pools every minute, so right after the start
+    # of dCache it doesn't know the space yet. pool1 is in pool group 'default'.
+    log "Waiting until the API knows the pools (this can take a few minutes)"
+    for ((i = 0; i < 60; i++)); do
+        if { [ -s "$tmp/tokenfile.conf" ] ||
+             "${test_env[@]}" ada-cli --netrcfile "$tmp/netrc" getmacaroon "$webdav$home" --duration 2h \
+                 --permissions DOWNLOAD,UPLOAD,DELETE,MANAGE,LIST,READ_METADATA,UPDATE_METADATA,STAGE \
+                 --output tokenfile "$tmp/tokenfile.conf"; } > "$tmp/output" 2>&1 &&
+           "${test_env[@]}" ada-cli --tokenfile "$tmp/tokenfile.conf" space default > "$tmp/output" 2>&1 &&
+           grep -q -E 'Total:[[:space:]]+[1-9]' "$tmp/output"; then
+            ready=true
+            break
+        fi
+        sleep 5
+    done
+
+    if [ "$ready" = true ]; then
+        log "Running the integration tests of Ada"
+        (cd "$tmp/src" && "${test_env[@]}" "$ada_dir/bin/python" -m pytest tests/integration \
+            --target-env "$tmp/env.json" --tb=short -v -rs < /dev/null)
+        result=$?
+    else
+        log "The API did not become ready. The last output of Ada:"
+        cat "$tmp/output"
+        result=1
+    fi
+
+    log "Cleaning up $test_dir"
+    if [ -s "$tmp/tokenfile.conf" ]; then
+        "${test_env[@]}" ada-cli --tokenfile "$tmp/tokenfile.conf" delete "$test_dir" --recursive --force ||
+            log "Could not delete $test_dir."
+    fi
+    [ "$result" -eq 0 ] || return 1
+}
+
 # Ada, the command line client for the dCache API
+ada_git_url="https://github.com/sara-nl/dcache-pyclient"
 ada_dir="/opt/dcache-pyclient"
 ada_conf="/etc/ada.conf"
 
@@ -853,6 +970,8 @@ case "$os_family" in
         java_from_adoptium=false
         ca_trust_file="/etc/pki/ca-trust/source/anchors/dcache-aio-ca.pem"
         ca_trust_update=(update-ca-trust)
+        # All certificates that the system trusts, in one file
+        ca_bundle="/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"
         locale_packages=(glibc-locale-source glibc-langpack-en)
         locale_file=/etc/locale.conf
         python_packages=(python3)
@@ -885,6 +1004,7 @@ case "$os_family" in
         # update-ca-certificates only reads files that end in .crt
         ca_trust_file="/usr/local/share/ca-certificates/dcache-aio-ca.crt"
         ca_trust_update=(update-ca-certificates)
+        ca_bundle="/etc/ssl/certs/ca-certificates.crt"
         locale_packages=(locales)
         locale_file=/etc/default/locale
         python_packages=(python3 python3-venv)
@@ -1736,6 +1856,14 @@ else
     log "Installing Rclone failed. Continuing without it."
 fi
 
+# Test the installation. If this fails, we still show how to use dCache, with a warning.
+ada_tests=2
+if [ "$ada_installed" = true ]; then
+    log "Testing dCache with the integration tests of Ada"
+    test_with_ada
+    ada_tests=$?
+fi
+
 #echo "Next step: write some PoolManager configuration."
 #echo "Here is the default configuration:"
 #echo '---------------------------------------------------'
@@ -1786,6 +1914,13 @@ if [ "$fake_tape" = true ]; then
     echo
     echo "Files written to /home/tester/tape are flushed to the fake tape backend in: $HSMBASE"
 fi
+
+echo
+case "$ada_tests" in
+    0) echo "The integration tests of Ada passed: dCache works." ;;
+    1) echo "WARNING: the integration tests of Ada FAILED. See the messages above, and the logs in /var/log/dcache." ;;
+    *) echo "WARNING: dCache was not tested, because the integration tests of Ada could not run. See the messages above." ;;
+esac
 
 if [ "${#backups[@]}" -gt 0 ]; then
     echo
