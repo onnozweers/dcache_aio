@@ -90,7 +90,8 @@ also for `--datadir`.
 On Debian, Ubuntu, Linux Mint and Raspberry Pi OS, the script adds the repository of postgresql.org with
 its signing key (with the script that comes with `postgresql-common`). Debian 12 has no Java 21,
 so there the script adds the repository of Adoptium (Eclipse Foundation) and installs Eclipse
-Temurin 21; it first checks the signing key of Adoptium against its known fingerprint. On Ubuntu, it enables
+Temurin 21; it first checks the signing key of Adoptium against its known fingerprint.
+If that repository is already configured, the script uses it as it is. On Ubuntu, it enables
 the `universe` component if needed, for Rclone. If `ufw` is active, the script opens the ports
 of dCache in it, like it does in `firewalld`.
 
