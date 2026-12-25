@@ -601,12 +601,12 @@ EOF2
     apt_updated=false
 }
 
-# Install Java 21 (and the other packages given), from Adoptium if this platform needs that
+# Install Java 21, from Adoptium if this platform needs that
 function install_java {
     if [ "$java_from_adoptium" = true ]; then
         add_adoptium_repo
     fi
-    install_packages "${java_packages[@]}" "$@"
+    install_packages "${java_packages[@]}"
 }
 
 # dCache needs Java 21; it doesn't work with newer versions yet. If another Java version
@@ -1501,9 +1501,9 @@ if systemctl cat dcache.target > /dev/null 2>&1 ; then
 fi
 
 
-# install java and ruby
-log "install java21 and ruby"
-install_java ruby
+# install java
+log "install java21"
+install_java
 use_java_21
 
 
@@ -1789,11 +1789,6 @@ fi
 
 # Set up the fake tape backend (optional)
 if [ "$fake_tape" = true ]; then
-    log "Preparing HSM script, for fake tape backend."
-    sed -e 's@puts URI.escape("hsm://#{instance}/?store=#{store}&group=#{group}&bfid=#{pnfsid}")@puts "hsm://#{instance}/?store=#{store}&group=#{group}&bfid=#{pnfsid}"@' \
-        -i /usr/share/dcache/lib/hsmcp.rb
-    chmod 755 /usr/share/dcache/lib/hsmcp.rb
-
     log "Check if tapepool1 is ready"
     count=0
     while [ $count -lt $max_count ]; do
@@ -1810,7 +1805,8 @@ if [ "$fake_tape" = true ]; then
         exit 1
     fi
     log "Configuring tape pool"
-    dcache-admin "tapepool1" "hsm create -command=/usr/share/dcache/lib/hsmcp.rb -pnfs=/pnfs -hsmBase=${HSMBASE} -hsmInstance=osm -c:puts=1 -c:gets=1 -c:removes=1 osm"
+    # The provider 'copy' is built into dCache: it copies files to and from a directory
+    dcache-admin "tapepool1" "hsm create osm osm copy -directory=${HSMBASE}"
     # Pool configuration should be saved! Otherwise it vanishes after a restart.
     dcache-admin "tapepool1" "save"
 

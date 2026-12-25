@@ -10,8 +10,8 @@ can be time consuming. This script will make it easy to get started and can be u
 
 Features:
 - Optionally adds a fake tape backend (with `--hsmbase`)
-  - using a simple (hsm) ruby script to copy files to a secondary directory
-  - add a tape pool which is configured to use this script hsm script
+  - using the nearline storage provider `copy` of dCache, which copies files to and from a secondary directory
+  - add a tape pool which is configured to use this provider
 - Installs PostgreSQL and dCache.
 - Configures PostgreSQL for dCache.
 - Sets up firewall rules.
@@ -28,7 +28,7 @@ You'll need to specify two values or you will be prompted to give them.
 - the data directory: dCache will store its data here. If it doesn't exist yet, the script offers to create it.
 - the password for the test user. Username is already set to "tester".
 
-Optionally, you can specify a location for the fake tape backend (`--hsmbase`): files which are set to be transfered to tape by the hsm script will be stored here. If the directory doesn't exist yet, the script offers to create it. Without it, no tape backend is set up. In interactive mode, the script asks whether you want one.
+Optionally, you can specify a location for the fake tape backend (`--hsmbase`): files which are set to be transferred to tape will be stored here. If the directory doesn't exist yet, the script offers to create it. Without it, no tape backend is set up. In interactive mode, the script asks whether you want one.
 
 Both must be absolute paths, starting with `/`: dCache runs in its own working directory, so
 a relative path would point to another place than where the script created the directory.
@@ -224,7 +224,8 @@ server, as the user who ran `dcache_aio.sh` with `sudo`:
     .github/ci/test-installation.sh <password> [<fake tape directory>]
 
 It uploads and downloads files with WebDAV, Ada and Rclone, checks that dCacheView answers,
-and, with a fake tape directory, checks that a file in `/home/tester/tape` is flushed to it.
+and, with a fake tape directory, checks that a file in `/home/tester/tape` is flushed to it,
+and staged from it when the copy on disk is gone.
 
 For every pull request that changes the script, GitHub Actions installs dCache this way in
 fresh AlmaLinux 9 and 10 and Ubuntu 24.04 and 26.04 VMs, with `--dcache-version=latest --yes`,
