@@ -96,15 +96,27 @@ jobs:
           passwd=$(openssl rand -hex 12)
           echo "::add-mask::$passwd"
           echo "DCACHE_PASSWD=$passwd" >> "$GITHUB_ENV"
+          # Without pipefail, tee would hide a failure of dcache_aio.sh
+          set -o pipefail
           ssh -F "$VM_DIR/ssh_config" vm \
             "cd dcache_aio && sudo ./dcache_aio.sh --datadir=/srv/dcache --hsmbase=/srv/fake-tape \
-             --passwd=$passwd --dcache-version=$DCACHE_VERSION --yes" < /dev/null
+             --passwd=$passwd --dcache-version=$DCACHE_VERSION --yes" < /dev/null |
+            tee "$RUNNER_TEMP/dcache_aio.log"
 
       - name: Test the installation
         if: steps.dcache-org.outputs.reachable == 'true'
         run: |
           ssh -F "$VM_DIR/ssh_config" vm \
             "cd dcache_aio && .github/ci/test-installation.sh $DCACHE_PASSWD /srv/fake-tape" < /dev/null
+
+      # dcache_aio.sh only shows a warning if these tests fail or can't run
+      - name: Check that the integration tests of Ada passed
+        if: steps.dcache-org.outputs.reachable == 'true'
+        run: |
+          if ! grep -F "The integration tests of Ada passed" "$RUNNER_TEMP/dcache_aio.log"; then
+            echo "::error title=Ada tests::The integration tests of Ada failed or could not run on ${{ matrix.name }}. See the step 'Run dcache_aio.sh'."
+            exit 1
+          fi
 
       - name: Show logs
         if: failure()
