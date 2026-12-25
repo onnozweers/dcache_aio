@@ -5,7 +5,8 @@
 #
 # Run it on the dCache server, as the user who ran dcache_aio.sh with sudo:
 # Ada and Rclone are configured for that user. With a fake tape directory (--hsmbase),
-# it also checks that a file written to /home/tester/tape arrives there; that needs sudo.
+# it also checks that a file written to /home/tester/tape arrives there, and that dCache
+# stages it when the copy on disk is gone; that needs sudo.
 # It uploads a few test files to /home/tester, with a new name on every run.
 
 set -uo pipefail
@@ -14,6 +15,8 @@ passwd="$1"
 hsmbase="${2:-}"
 webdav="https://localhost:2880"
 failures=0
+# The pnfsid of the file that test_tape_flush wrote to fake tape, for test_tape_stage
+tape_pnfsid=""
 # Rclone compares only the size with this remote, so use new names instead of overwriting
 run=$(date +%Y%m%d-%H%M%S)
 
@@ -66,7 +69,7 @@ function test_rclone {
 }
 
 # The pool flushes the file to the fake tape directory after a while
-function test_tape {
+function test_tape_flush {
     local file
     local i
     curl_tester --output /dev/null --upload-file "$work/test.bin" "$webdav/home/tester/tape/ci-tape-$run.bin" || return 1
@@ -74,6 +77,8 @@ function test_tape {
         while IFS= read -r file; do
             if sudo cmp --silent "$work/test.bin" "$file"; then
                 echo "Found on fake tape after about $((i * 10)) seconds: $file"
+                # dCache uses the pnfsid as the file name on fake tape
+                tape_pnfsid=$(basename "$file")
                 return 0
             fi
         done < <(sudo find "$hsmbase" -type f)
@@ -84,12 +89,44 @@ function test_tape {
     return 1
 }
 
+# Remove the copy on disk, so that the file is only on fake tape. Then download it:
+# dCache has to stage it first.
+function test_tape_stage {
+    local path="/home/tester/tape/ci-tape-$run.bin"
+    local nearline=false
+    local i
+    if [ -z "$tape_pnfsid" ]; then
+        echo "There is no file on fake tape to stage."
+        return 1
+    fi
+    # The file can be on fake tape just before the pool marks its own copy as cached.
+    # Until then, 'rep rm' refuses to remove it, so try again.
+    for ((i = 0; i < 30; i++)); do
+        sudo ssh -n -i /root/.ssh/id_ed25519 -p 22224 -o "StrictHostKeyChecking no" admin@localhost \
+            "\\s tapepool1 rep rm $tape_pnfsid"
+        ada-cli --no-verify longlist "$path" | tee "$work/longlist"
+        # -w, because ONLINE_AND_NEARLINE means that there is still a copy on disk
+        if grep -q -w NEARLINE "$work/longlist"; then
+            nearline=true
+            break
+        fi
+        sleep 2
+    done
+    if [ "$nearline" != true ]; then
+        echo "The locality of $path did not become NEARLINE."
+        return 1
+    fi
+    curl_tester --max-time 300 --output "$work/tape.bin" "$webdav$path" &&
+    cmp "$work/test.bin" "$work/tape.bin"
+}
+
 check "Upload and download with WebDAV" test_webdav
 check "dCacheView answers" test_dcacheview
 check "Ada" test_ada
 check "Rclone" test_rclone
 if [ -n "$hsmbase" ]; then
-    check "Flush to fake tape" test_tape
+    check "Flush to fake tape" test_tape_flush
+    check "Stage from fake tape" test_tape_stage
 fi
 
 echo

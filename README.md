@@ -224,7 +224,8 @@ server, as the user who ran `dcache_aio.sh` with `sudo`:
     .github/ci/test-installation.sh <password> [<fake tape directory>]
 
 It uploads and downloads files with WebDAV, Ada and Rclone, checks that dCacheView answers,
-and, with a fake tape directory, checks that a file in `/home/tester/tape` is flushed to it.
+and, with a fake tape directory, checks that a file in `/home/tester/tape` is flushed to it,
+and staged from it when the copy on disk is gone.
 
 For every pull request that changes the script, GitHub Actions installs dCache this way in
 fresh AlmaLinux 9 and 10 and Ubuntu 24.04 and 26.04 VMs, with `--dcache-version=latest --yes`,
