@@ -522,6 +522,10 @@ function install_dcache_package_deb {
         log "Reinstalling dCache to restore the default /etc/dcache"
         DEBIAN_FRONTEND=noninteractive apt-get "${apt_options[@]}" install -y --reinstall "$file"
     fi
+    if [ ! -d /etc/dcache/layouts ]; then
+        log "Could not restore the default /etc/dcache; see the messages above. Exit"
+        exit 1
+    fi
 }
 
 # Debian 12 has no Java 21, so there we install Eclipse Temurin 21 from Adoptium (Eclipse
@@ -530,9 +534,37 @@ adoptium_key_url="https://packages.adoptium.net/artifactory/api/gpg/key/public"
 adoptium_key_fingerprint="3B04D753C9050D9A5D343F39843C48A565F8F04B"
 adoptium_keyring="/etc/apt/keyrings/adoptium.asc"
 adoptium_sources="/etc/apt/sources.list.d/adoptium.sources"
+
+# Print the apt source files, other than ours, that already have the repository of Adoptium
+function other_adoptium_sources {
+    local file
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        if [ -f "$file" ] && [ "$file" != "$adoptium_sources" ] &&
+           grep -q -E '^[^#]*://packages\.adoptium\.net/artifactory/deb' "$file"; then
+            echo "$file"
+        fi
+    done
+}
+
+# If the same repository is configured twice with different keyrings, apt refuses to do anything.
+# An earlier version of this script could cause that; then remove the file that it made.
+function remove_duplicate_adoptium_repo {
+    if [ -f "$adoptium_sources" ] && [ -n "$(other_adoptium_sources)" ]; then
+        log "The repository of Adoptium is configured twice; removing $adoptium_sources"
+        rm -f -- "$adoptium_sources"
+        apt_updated=false
+    fi
+}
+
 function add_adoptium_repo {
     local key
     local gnupg_home
+    local other_sources
+    other_sources=$(other_adoptium_sources)
+    if [ -n "$other_sources" ]; then
+        log "The repository of Adoptium is already configured in ${other_sources//$'\n'/, }"
+        return
+    fi
     if [ -f "$adoptium_keyring" ] && [ -f "$adoptium_sources" ]; then
         log "The repository of Adoptium is already configured."
         return
@@ -1183,6 +1215,11 @@ if [ "${#existing[@]}" -gt 0 ]; then
 fi
 
 
+# Do this before the first use of apt
+if [ "$java_from_adoptium" = true ]; then
+    remove_duplicate_adoptium_repo
+fi
+
 # Set locales for postgres dbinit
 install_packages "${base_packages[@]}" "${locale_packages[@]}"
 LANG_LOCALE="C.UTF-8"
@@ -1484,6 +1521,12 @@ systemctl start "$pg_service"
 sed -i -E '/all\s+all/s/scram-sha-256/trust/' "$pg_hba"
 
 systemctl restart "$pg_service"
+
+# If apt doesn't work, we can't install dCache. Stop before we set anything aside.
+if [ "$os_family" = deb ] && ! apt-get -o DPkg::Lock::Timeout=600 check; then
+    log "apt doesn't work; see the errors above. Your existing dCache files have not been changed. Exit"
+    exit 1
+fi
 
 # Set aside an existing dCache installation.
 # Databases go first, because that is most likely to fail (if they are still in use).
